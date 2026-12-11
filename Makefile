@@ -1,58 +1,59 @@
-.RECIPEPREFIX = >
-
+# macOS 自带 GNU Make 3.81 不支持 .RECIPEPREFIX，这里用标准 tab 缩进
 USERS ?= 5000
 PY ?= python3
 
 .PHONY: help up down psql install db-init seed dwd dws ads check eval stream-up stream-sql
 
 help:
-> @echo "make up        起 Postgres / MinIO / Metabase"
-> @echo "make install   安装 Python 依赖"
-> @echo "make db-init   建库建表"
-> @echo "make seed      造数（USERS=5000 约 20 万事件）"
-> @echo "make dwd       清洗到 DWD"
-> @echo "make dws       汇总到 DWS"
-> @echo "make ads       产出 ADS 结果表"
-> @echo "make check     数仓自检 + 单测"
-> @echo "make eval      跑 30 条评测集"
+	@echo "make up        起 Postgres / MinIO / Metabase"
+	@echo "make install   安装 Python 依赖"
+	@echo "make db-init   建库建表"
+	@echo "make seed      造数（USERS=5000 约 20 万事件）"
+	@echo "make dwd       清洗到 DWD"
+	@echo "make dws       汇总到 DWS"
+	@echo "make ads       产出 ADS 结果表"
+	@echo "make check     数仓自检 + 单测"
+	@echo "make eval      跑 30 条评测集"
 
 up:
-> docker compose up -d
-> @echo "Metabase http://localhost:3000 | MinIO 控制台 http://localhost:9001"
+	docker compose up -d
+	@echo "Metabase http://localhost:3000 | MinIO 控制台 http://localhost:9001"
 
 down:
-> docker compose down
+	docker compose down
 
 psql:
-> docker compose exec pg psql -U postgres -d growthlens
+	docker compose exec pg psql -U postgres -d growthlens
 
 install:
-> $(PY) -m pip install -r requirements.txt
+	$(PY) -m pip install -r requirements.txt
 
 db-init:
-> $(PY) -m scripts.run_sql sql/ods/001_ods_events.sql
+	$(PY) -m scripts.run_sql sql/ods/001_ods_events.sql
 
 seed:
-> $(PY) -m seed.main --users $(USERS)
+	$(PY) -m seed.main --users $(USERS)
 
 dwd:
-> $(PY) -m scripts.run_sql sql/dwd/001_dwd_event_detail.sql
+	$(PY) -m scripts.run_sql sql/dwd/001_dwd_event_detail.sql
 
 dws:
-> $(PY) -m scripts.run_sql sql/dws/001_dws_user_day.sql
+	$(PY) -m scripts.run_sql sql/dws/001_dws_user_day.sql
 
 ads:
-> $(PY) -m scripts.run_sql sql/ads/001_ads_funnel.sql sql/ads/002_ads_cohort_retention.sql
+	$(PY) -m scripts.run_sql sql/ads/001_ads_funnel.sql sql/ads/002_ads_cohort_retention.sql sql/ads/003_ads_account_health.sql
+
+all: db-init seed dwd dws ads
 
 check:
-> $(PY) -m quality.run_checks
-> $(PY) -m unittest discover -s tests -v
+	$(PY) -m quality.run_checks
+	$(PY) -m unittest discover -s tests -v
 
 eval:
-> $(PY) -m eval.run_eval
+	$(PY) -m eval.run_eval
 
 stream-up:
-> docker compose -f docker-compose.stream.yml up -d
+	docker compose -f docker-compose.stream.yml up -d
 
 stream-sql:
-> docker compose -f docker-compose.stream.yml exec jobmanager ./bin/sql-client.sh -f /opt/sql/01_minute_pay.sql
+	docker compose -f docker-compose.stream.yml exec jobmanager ./bin/sql-client.sh -f /opt/sql/01_minute_pay.sql
