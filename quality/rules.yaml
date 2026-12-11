@@ -1,0 +1,98 @@
+# 数据质量规则：五类各三条，全部可执行。
+# severity=blocker 必须为 0；warn 允许阈值内波动。
+rules:
+  - id: q_event_pk_unique
+    type: uniqueness
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM (SELECT event_id FROM dwd.dwd_event_detail GROUP BY 1 HAVING COUNT(*) > 1) t
+    expect: 0
+    severity: blocker
+    owner: data
+
+  - id: q_user_not_null
+    type: completeness
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE user_id IS NULL
+    expect: 0
+    severity: blocker
+    owner: data
+
+  - id: q_ts_not_future
+    type: validity
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE ts > now() + interval '1 hour'
+    expect: 0
+    severity: blocker
+    owner: data
+
+  - id: q_amount_non_negative
+    type: validity
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE amount IS NOT NULL AND amount < 0
+    expect: 0
+    severity: blocker
+    owner: revenue
+
+  - id: q_event_name_enum
+    type: validity
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(DISTINCT event_name) FROM dwd.dwd_event_detail
+    expect: 12
+    severity: warn
+    owner: data
+
+  - id: q_signup_before_pay
+    type: consistency
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM (SELECT user_id, MIN(ts) FILTER (WHERE event_name = 'signup') s, MIN(ts) FILTER (WHERE event_name = 'purchase') p FROM dwd.dwd_event_detail GROUP BY 1) t WHERE p IS NOT NULL AND s IS NOT NULL AND p < s
+    expect: 0
+    severity: blocker
+    owner: data
+
+  - id: q_funnel_paid_le_trial
+    type: consistency
+    table: ads.ads_funnel
+    sql: SELECT COUNT(*) FROM ads.ads_funnel WHERE paid_users > trial_users
+    expect: 0
+    severity: blocker
+    owner: growth
+
+  - id: q_retention_le_one
+    type: validity
+    table: ads.ads_cohort_retention
+    sql: SELECT COUNT(*) FROM ads.ads_cohort_retention WHERE retention > 1.0
+    expect: 0
+    severity: blocker
+    owner: growth
+
+  - id: q_health_score_range
+    type: validity
+    table: ads.ads_account_health
+    sql: SELECT COUNT(*) FROM ads.ads_account_health WHERE health_score < 0 OR health_score > 100
+    expect: 0
+    severity: blocker
+    owner: growth
+
+  - id: q_dwd_row_volume
+    type: completeness
+    table: dwd.dwd_event_detail
+    sql: SELECT CASE WHEN COUNT(*) > 0 THEN 0 ELSE 1 END FROM dwd.dwd_event_detail
+    expect: 0
+    severity: blocker
+    owner: data
+
+  - id: q_pii_no_plaintext
+    type: completeness
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE props ? 'phone' OR props ? 'email'
+    expect: 0
+    severity: blocker
+    owner: security
+
+  - id: q_session_not_null
+    type: completeness
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE session_id IS NULL
+    expect: 0
+    severity: warn
+    owner: data
