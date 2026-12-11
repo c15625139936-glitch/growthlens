@@ -1,0 +1,49 @@
+services:
+  pg:
+    image: postgres:16
+    container_name: gl-pg
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gl}
+      POSTGRES_DB: ${POSTGRES_DB:-growthlens}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-growthlens}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    container_name: gl-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-gl}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-glgrowthlens}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+
+  metabase:
+    image: metabase/metabase:latest
+    container_name: gl-metabase
+    ports:
+      - "3000:3000"
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: ${POSTGRES_DB:-growthlens}
+      MB_DB_PORT: 5432
+      MB_DB_USER: postgres
+      MB_DB_PASS: ${POSTGRES_PASSWORD:-gl}
+      MB_DB_HOST: pg
+
+volumes:
+  pgdata:
+  miniodata:
