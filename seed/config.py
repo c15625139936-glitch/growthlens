@@ -1,0 +1,61 @@
+"""造数配置：所有分布集中在这里，方便调参和讲清口径。
+
+原则：不做纯随机。渠道间的转化差异是<b>设计出来的</b>，
+这样第 2 周的分析结论可以反向验证生成设定。
+全随机的数据只能分析出噪声，也就没有故事可讲。
+"""
+
+# 渠道结构：内容与自然流量占大头，推荐流量少但质量最高
+CHANNEL_MIX = {
+    "content": 0.34,
+    "organic": 0.28,
+    "ads": 0.22,
+    "referral": 0.10,
+    "community": 0.06,
+}
+
+# 渠道 → 7 日激活率（3 日内达到 3 次核心功能使用）
+ACTIVATION_RATE = {
+    "content": 0.42,
+    "organic": 0.35,
+    "ads": 0.24,
+    "referral": 0.61,
+    "community": 0.48,
+}
+
+# 渠道 → 试用转付费率
+TRIAL_TO_PAID = {
+    "content": 0.09,
+    "organic": 0.07,
+    "ads": 0.04,
+    "referral": 0.16,
+    "community": 0.12,
+}
+
+# 进入试用页的比例
+TRIAL_START_RATE = 0.62
+
+# 付费档位分布与价格
+PLAN_MIX = {"starter": 0.62, "growth": 0.31, "scale": 0.07}
+PLAN_PRICE = {"starter": 299, "growth": 1299, "scale": 3999}
+
+# 产品线与核心功能
+PRODUCTS = ["p_writer", "p_design", "p_agent"]
+FEATURES = {
+    "p_writer": ["outline", "rewrite", "translate", "long_form"],
+    "p_design": ["text_to_image", "edit", "batch"],
+    "p_agent": ["workflow", "connector", "eval"],
+}
+
+# 月流失率（付费用户）
+MONTHLY_CHURN = 0.05
+
+# 退款率
+REFUND_RATE = 0.015
+
+# 反馈提交率
+FEEDBACK_RATE = 0.05
+
+# 时间窗口
+START_DATE = "2025-06-01"
+END_DATE = "2026-12-01"
