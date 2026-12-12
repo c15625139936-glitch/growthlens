@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ai.nl2sql import ask  # noqa: E402
+from dashboard.suggestions import SUGGESTIONS  # noqa: E402
 
 DSN = os.getenv("DATABASE_URL", "postgresql://postgres:gl@localhost:5432/growthlens")
 
@@ -219,27 +220,26 @@ with tab3:
 with tab4:
     st.subheader("用中文直接问数据")
     st.caption(
-        "双引擎：高频问题走规则编译（确定性、毫秒级、零成本）；"
-        "规则覆盖不到的长尾问题交给大模型。所有 SQL 都要过五道闸才会执行。"
+        "推荐问句走规则编译（确定性、毫秒级、零成本），点一下就有答案；"
+        "自己输入的自由问法交给大模型兜底。所有 SQL 都要过五道闸才会执行。"
     )
 
-    examples = [
-        "各渠道试用转付费率，从高到低",
-        "上个月整体试用转付费率是多少",
-        "健康分低于 40 的客户有多少",
-        "哪个渠道获客成本最高最不划算",
-        "邀请队友多的客户是不是更不容易流失",
-        "各套餐的 MRR 分布",
-    ]
-    cols = st.columns(3)
-    picked = None
-    for i, ex in enumerate(examples):
-        if cols[i % 3].button(ex, key=f"ex{i}", width="stretch"):
-            picked = ex
+    if "qa_input" not in st.session_state:
+        st.session_state["qa_input"] = ""
+
+    st.markdown("**从推荐问句开始**")
+    st.caption("这些问句都过了编译体检，点了必定有结果。自己输入的说法越口语，越依赖模型。")
+    for g in SUGGESTIONS:
+        st.caption(f"{g['group']} · {g['role']}")
+        cols = st.columns(len(g["items"]))
+        for i, it in enumerate(g["items"]):
+            if cols[i].button(it["q"], key=f"sug-{g['group']}-{i}", width="stretch"):
+                st.session_state["qa_input"] = it["q"]
+                st.rerun()
 
     question = st.text_input(
         "或者自己输入",
-        value=picked or "",
+        key="qa_input",
         placeholder="例如：按产品看试用人数",
     )
 
@@ -247,9 +247,14 @@ with tab4:
         with st.spinner("解析中…"):
             res = ask(question)
         if res.get("ok"):
-            st.success(f"命中指标：{res.get('metric') or '—'}　引擎：{res.get('engine')}")
-            df_ans = pd.DataFrame(res["rows"], columns=res["columns"])
-            st.dataframe(df_ans, width="stretch", hide_index=True)
+            st.success(
+                f"命中指标：{res.get('metric') or '—'}　引擎：{res.get('engine')}"
+            )
+            st.dataframe(
+                pd.DataFrame(res["rows"], columns=res["columns"]),
+                width="stretch",
+                hide_index=True,
+            )
             with st.expander("查看生成的 SQL"):
                 st.code(res["sql"], language="sql")
         else:
@@ -257,21 +262,27 @@ with tab4:
             st.caption("拒答优于答错——这是产品设计，不是故障。")
 
     st.divider()
-    st.markdown("**评测结果（三套题，如实公开）**")
+    st.markdown("**评测结果（如实公开，含失败原因）**")
     st.dataframe(
         pd.DataFrame(
             [
-                {"评测集": "同源 30 条（规则照着它写的）", "通过": "30/30", "准确率": "100%", "说明": "过拟合，不代表能力"},
-                {"评测集": "留出 20 条（换措辞）", "通过": "9/20 → 20/20", "准确率": "45% → 100%", "说明": "补完词表后提升，仍偏乐观"},
-                {"评测集": "盲测 15 条 · 规则引擎", "通过": "6/15", "准确率": "40.0%", "说明": "零成本，只能答标准问法"},
-                {"评测集": "盲测 15 条 · 模型引擎", "通过": "11/15", "准确率": "73.3%", "说明": "GLM-4-Flash + 自修复"},
-                {"评测集": "盲测 15 条 · 混合 auto", "通过": "12/15", "准确率": "80.0%", "说明": "规则优先 + 置信度闸 + 模型兜底"},
+                {"评测集": "同源 30 条", "准确率": "100%", "能对外说": "否",
+                 "原因": "规则照着它写的，等于考前发答案"},
+                {"评测集": "留出 20 条（冻结值）", "准确率": "70.0%", "能对外说": "是",
+                 "原因": "修代码之前跑的唯一一次，未被决策影响"},
+                {"评测集": "留出 20 条（开发集）", "准确率": "90.0%", "能对外说": "否",
+                 "原因": "看完失败项再改的，已污染"},
+                {"评测集": "盲测 15 条", "准确率": "86.7%", "能对外说": "否",
+                 "原因": "同上"},
+                {"评测集": "验证 15 条（一次性）", "准确率": "53.3%", "能对外说": "是",
+                 "原因": "口语化程度最高，只跑一次，没据它改代码"},
             ]
         ),
         width="stretch",
         hide_index=True,
     )
     st.caption(
-        "同一套盲测题，三种引擎：规则 40% → 模型 73.3% → 混合 80%。"
-        "混合最高，且 40% 的查询没花钱——这就是分层的价值。"
+        "标准问法约 90%，自由口语 53.3%。差距全在语义召回——关键词匹配认不出"
+        "「拉客花了多少钱」就是获客成本。所以产品上给推荐问句，"
+        "把开放输入收敛到标准问法，而不是逼模型听懂所有说法。"
     )

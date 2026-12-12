@@ -59,6 +59,9 @@ check:
 baseline:
 	$(PY) -m scripts.snapshot_baseline
 
+audit-suggestions:
+	$(PY) -m scripts.audit_suggestions
+
 eval:
 	$(PY) -m eval.run_eval
 

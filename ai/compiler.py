@@ -23,7 +23,8 @@ DIMS: list[tuple[tuple[str, ...], str]] = [
     (("功能", "feature"), "feature_key"),
 ]
 
-MONTH_WORDS = ("每月", "按月", "每个月", "趋势", "走势", "月度")
+MONTH_WORDS = ("每月", "按月", "每个月", "趋势", "走势", "月度",
+               "哪个月", "哪一个月", "各月", "月份", "按月看")
 DAY_WORDS = ("每天", "每日", "按天")
 
 CHANNEL_VALUES = ("ads", "referral", "content", "community", "organic")
@@ -159,7 +160,11 @@ def compile_sql(question: str) -> tuple[str | None, str]:
                     f" round(health_score, 1) as health_score"
                     f" from ads.ads_account_health"
                     f" order by health_score desc limit {n}"), "health_score"
+        if re.search(r"分档|档位|健康档|分布|各区", q):
+            dims = [*dims, "health_band"]
         band = "risk" if "risk" in q.lower() else ("churned" if "流失" in q else None)
+        if "health_band" in dims:
+            band = None  # 要看每一档，不能再按单档过滤
         where = f" where health_band = '{band}'" if band else ""
         sel, keys = build_group([d for d in dims if d != "month"])
         grp = f" group by {', '.join(keys)}" if keys else ""
@@ -186,9 +191,9 @@ def compile_sql(question: str) -> tuple[str | None, str]:
         if re.search(r"金额|钱|额", q) or (dims and "率" not in q):
             return (f"select {sel}round(sum(amount) filter (where event_name = 'refund'), 2) as refund_amount"
                     f" from dwd.dwd_event_detail where 1=1{detect_time(q)}{grp}"), "refund_amount"
-        return ("select round(100.0 * sum(amount) filter (where event_name = 'refund')"
-                " / nullif(sum(amount) filter (where event_name = 'purchase'), 0), 2) as refund_rate_pct"
-                " from dwd.dwd_event_detail where 1=1" + detect_time(q)), "refund_rate"
+        return (f"select {sel}round(100.0 * sum(amount) filter (where event_name = 'refund')"
+                f" / nullif(sum(amount) filter (where event_name = 'purchase'), 0), 2) as refund_rate_pct"
+                f" from dwd.dwd_event_detail where 1=1{detect_time(q)}{grp}"), "refund_rate"
 
     # 特例 4：流失率
     if re.search(r"流失", q):
