@@ -24,13 +24,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", default="rule", choices=["rule", "llm", "auto"])
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--dry", action="store_true", help="只生成 SQL 不执行（无数据库时用）")
     args = ap.parse_args()
 
     items = [json.loads(l) for l in BLIND.read_text(encoding="utf-8").splitlines() if l.strip()]
     passed = 0
 
     for it in items:
-        res = ask(it["q"], engine=args.engine)
+        res = ask(it["q"], engine=args.engine, execute=not args.dry)
         ok, why = judge(it, res)
         passed += ok
         flag = "PASS" if ok else "FAIL"
@@ -41,7 +42,8 @@ def main() -> None:
 
     total = len(items)
     print("-" * 74)
-    print(f"engine={args.engine}  blind: {passed}/{total} = {passed / total:.1%}")
+    mode = "dry" if args.dry else "exec"
+    print(f"engine={args.engine} mode={mode}  blind: {passed}/{total} = {passed / total:.1%}")
 
     out = Path("runs")
     out.mkdir(exist_ok=True)

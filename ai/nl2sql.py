@@ -113,7 +113,9 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
 5. 判断「上个月」「这个月」时，请以 (select max(ts) from dwd.dwd_event_detail) 为基准，
    不要用 now()——数据是历史快照，用 now() 会永远查出 0 行。
 6. 结果列名用英文小写下划线。
-7. 数据模型使用规则（违反会被判为答错）：
+7. 方言是 PostgreSQL，没有 DATEDIFF / IFNULL / DATEADD 这些 MySQL 函数；
+   日期差用 (a::date - b::date)，空值兜底用 COALESCE。
+8. 数据模型使用规则（违反会被判为答错）：
    - 需要按渠道 / 套餐 / 国家 / 产品分析留存或转化，用 dwd.dwd_event_detail 现算；
      ads.ads_cohort_retention 只有注册月维度，没有 channel / plan 列。
    - 问「阈值 / 预警线 / 卡在多少分合适」，用 ads.ads_health_threshold_curve，
@@ -239,6 +241,21 @@ def rule_confident(question: str, sql: str) -> bool:
     return True
 
 
+def result_suspicious(rows, columns) -> str | None:
+    """结果闸：SQL 跑通了，但答案可能是废的。
+
+    最典型的一种：模型把 event_name 写成 'paid'，SUM 得到 0，
+    NULLIF(0,0) 变成 NULL，整列 null 却返回 ok=true。
+    运营看到会以为「这个渠道没数据」，实际是问错了事件名。
+    """
+    if not rows:
+        return "查询返回 0 行，可能是时间窗或过滤条件写错"
+    for i, col in enumerate(columns):
+        if all((r[i] is None) for r in rows):
+            return f"结果列 {col} 全为 NULL，大概率是事件名或字段写错"
+    return None
+
+
 def _client():
     from openai import OpenAI
 
@@ -271,7 +288,7 @@ def repair_llm(question: str, bad_sql: str, error: str) -> str:
     return clean_sql(resp.choices[0].message.content or "")
 
 
-def ask(question: str, engine: str | None = None) -> dict:
+def ask(question: str, engine: str | None = None, execute: bool = True) -> dict:
     load_env()  # .env 里的 LLM_* 与 NL2SQL_ENGINE 要在这里就生效
     engine = (engine or os.getenv("NL2SQL_ENGINE") or "rule").strip().lower()
     if engine not in ("rule", "llm", "auto"):
@@ -303,6 +320,16 @@ def ask(question: str, engine: str | None = None) -> dict:
 
     # 第二段：校验 → 执行 →（仅模型生成时）自修复
     repairs = 0
+
+    # 离线模式：只校验不执行。评测判分看的是 SQL 结构，
+    # 不该因为数据库没起来就整批判失败——那种「评测依赖环境」的坑很浪费时间。
+    if not execute:
+        ok, reason = guard(sql)
+        if not ok:
+            return {"ok": False, "reason": reason, "sql": sql, "metric": metric,
+                    "engine": used, "repairs": 0}
+        return {"ok": True, "sql": enforce_limit(sql), "columns": [], "rows": [],
+                "metric": metric, "engine": used, "repairs": 0, "dry_run": True}
     while True:
         ok, reason = guard(sql)
         if not ok:
@@ -311,7 +338,17 @@ def ask(question: str, engine: str | None = None) -> dict:
 
         try:
             out = _execute(enforce_limit(sql))
+            bad = result_suspicious(out["rows"], out["columns"])
+            if bad and used == "llm" and repairs < MAX_REPAIR:
+                repairs += 1
+                try:
+                    sql = repair_llm(question, sql, f"{bad}。请检查事件名与统计口径后重写。")
+                    continue
+                except Exception:
+                    pass
             out.update({"metric": metric, "engine": used, "repairs": repairs})
+            if bad:
+                out["warning"] = bad
             return out
         except Exception as exc:
             if used != "llm" or repairs >= MAX_REPAIR:
