@@ -2,7 +2,7 @@
 USERS ?= 5000
 PY ?= python3
 
-.PHONY: help up down psql install db-init seed dwd dws ads check eval stream stream-demo stream-up stream-sql
+.PHONY: help up down psql install db-init seed dwd dws ads check eval stream stream-demo lineage audit stream-up stream-sql
 
 help:
 	@echo "make up        起 Postgres / MinIO / Metabase"
@@ -16,6 +16,8 @@ help:
 	@echo "make eval      跑 30 条评测集"
 	@echo "make stream    实时链路：回放事件并和离线结果对账"
 	@echo "make stream-demo  迟到事件演示（水位线 vs allowed lateness）"
+	@echo "make lineage   生成数据血缘图 docs/lineage.md"
+	@echo "make audit     指标口径审计"
 
 up:
 	docker compose up -d
@@ -60,6 +62,12 @@ stream:
 
 stream-demo:
 	$(PY) -m streams.lateness_demo
+
+lineage:
+	$(PY) -m governance.lineage
+
+audit:
+	$(PY) -m governance.metrics_audit
 
 stream-up:
 	docker compose -f docker-compose.stream.yml up -d
