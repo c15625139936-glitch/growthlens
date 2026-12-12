@@ -25,7 +25,18 @@ def q(sql: str) -> pd.DataFrame:
     with psycopg.connect(DSN) as conn:
         cur = conn.execute(sql)
         cols = [d.name for d in cur.description]
-        return pd.DataFrame(cur.fetchall(), columns=cols)
+        df = pd.DataFrame(cur.fetchall(), columns=cols)
+
+    # Postgres 的 numeric 列回来是 Decimal，Altair 序列化不了，
+    # Vega 渲染时还会把数值错误缩放（9.7 显示成 970）。
+    # 在入口统一转 float64，字符串/日期列转换失败则原样保留。
+    for c in df.columns:
+        if df[c].dtype == object:
+            try:
+                df[c] = df[c].astype("float64")
+            except (TypeError, ValueError):
+                pass
+    return df
 
 
 # ---------- 数据 ----------
@@ -75,7 +86,7 @@ with tab1:
     st.subheader("各渠道试用转付费率")
 
     df = funnel[["channel", "trial_to_paid"]].copy()
-    df["rate"] = (df.pop("trial_to_paid") * 100).round(2)
+    df["rate"] = (df.pop("trial_to_paid").astype("float64") * 100).round(2)
 
     chart = (
         alt.Chart(df)
@@ -97,7 +108,7 @@ with tab1:
         ["channel", "signup_users", "trial_users", "activated_users",
          "paid_users", "trial_to_paid"]
     ].copy()
-    table["转化率"] = (table.pop("trial_to_paid") * 100).round(2)
+    table["转化率"] = (table.pop("trial_to_paid").astype("float64") * 100).round(2)
     st.dataframe(
         table,
         use_container_width=True,
@@ -128,6 +139,7 @@ with tab2:
         recent.T.reset_index()
         .melt(id_vars="month_no", var_name="cohort", value_name="retention")
     )
+    long["retention"] = long["retention"].astype("float64")
     long["cohort"] = long["cohort"].astype(str).str.slice(0, 7)
     long["month_no"] = long["month_no"].astype(int)
 
