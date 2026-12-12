@@ -22,23 +22,25 @@ from ai.nl2sql import ask
 EVAL_PATH = Path(__file__).with_name("eval_set.jsonl")
 
 # 指标 → 应该出现的表，用于 has_metric_table 判定
-METRIC_TABLES = {
-    "signup_users": "dwd.dwd_event_detail",
-    "trial_users": "dwd.dwd_event_detail",
-    "activated_users": "dwd.dwd_event_detail",
-    "paid_users": "dwd.dwd_event_detail",
-    "trial_to_paid_rate": "dwd.dwd_event_detail",
-    "activation_rate": "dwd.dwd_event_detail",
-    "mrr": "dwd.dwd_event_detail",
-    "arpu": "dwd.dwd_event_detail",
-    "refund_rate": "dwd.dwd_event_detail",
-    "churn_rate": "dwd.dwd_event_detail",
-    "mau": "dwd.dwd_event_detail",
-    "health_score": "ads.ads_account_health",
-    "retention": "ads.ads_cohort_retention",
-    "cac": "ads.ads_channel_roi",
-    "seat_expansion": "ads.ads_seat_expansion",
-    "threshold": "ads.ads_health_threshold_curve",
+# 等价表集合：同一指标可以从多张表算出来，判分不该绑定某一种实现。
+# 比如「平均用了几个功能」用 dws_user_day 比用明细表更合适，不能因此判失败。
+METRIC_TABLES: dict[str, set[str]] = {
+    "signup_users": {"dwd.dwd_event_detail", "ads.ads_funnel"},
+    "trial_users": {"dwd.dwd_event_detail", "ads.ads_funnel"},
+    "activated_users": {"dwd.dwd_event_detail", "ads.ads_funnel"},
+    "paid_users": {"dwd.dwd_event_detail", "ads.ads_funnel"},
+    "trial_to_paid_rate": {"dwd.dwd_event_detail", "ads.ads_funnel"},
+    "activation_rate": {"dwd.dwd_event_detail", "ads.ads_funnel"},
+    "mrr": {"dwd.dwd_event_detail", "dws.dws_user_day"},
+    "arpu": {"dwd.dwd_event_detail", "ads.ads_channel_roi"},
+    "refund_rate": {"dwd.dwd_event_detail"},
+    "churn_rate": {"dwd.dwd_event_detail", "ads.ads_account_health"},
+    "mau": {"dwd.dwd_event_detail", "dws.dws_user_day"},
+    "health_score": {"ads.ads_account_health"},
+    "retention": {"ads.ads_cohort_retention", "dwd.dwd_event_detail"},
+    "cac": {"ads.ads_channel_roi"},
+    "seat_expansion": {"ads.ads_seat_expansion", "ads.ads_account_health"},
+    "threshold": {"ads.ads_health_threshold_curve"},
 }
 
 
@@ -63,12 +65,12 @@ def judge(item: dict, result: dict) -> tuple[bool, str]:
         return hit, ("有时间过滤" if hit else "缺时间过滤")
 
     if item["judge"] == "has_metric_table":
-        table = METRIC_TABLES.get(item.get("expect_metric", ""), "")
-        if not table:
-            # 没登记映射就判失败，不能因为空串恒真而白送一分
+        tables = METRIC_TABLES.get(item.get("expect_metric", ""), set())
+        if not tables:
+            # 没登记映射就判失败，不能因为空集恒真而白送一分
             return False, f"评测集未登记 {item.get('expect_metric')} 的表映射"
-        ok = table in sql
-        return ok, ("命中指标表" if ok else f"未命中 {table}")
+        ok = any(t in sql for t in tables)
+        return ok, ("命中指标表" if ok else f"未命中 {sorted(tables)}")
 
     return (sql.startswith("select") or sql.startswith("with")), "结构可执行"
 

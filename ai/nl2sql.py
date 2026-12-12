@@ -17,6 +17,8 @@ from pathlib import Path
 import psycopg
 import yaml
 
+from functools import lru_cache
+
 from ai.compiler import compile_sql
 from ai.guard import enforce_limit, guard, guard_question
 
@@ -66,6 +68,41 @@ SCHEMA_HINT = """
 - ads.ads_seat_expansion(invite_bucket, accounts, churn_rate, avg_health)
 """
 
+@lru_cache(maxsize=1)
+def dynamic_schema() -> str:
+    """从 information_schema 读真实列名。
+
+    手写 schema 一定会过期（改了表忘了改 prompt），而模型编列名
+    八成是因为 prompt 里的 schema 不全或不准。以库为准最省事。
+    """
+    from ai.guard import ALLOWED_TABLES
+
+    dsn = os.getenv("DATABASE_URL", "postgresql://postgres:gl@localhost:5432/growthlens")
+    try:
+        with psycopg.connect(dsn) as conn:
+            rows = conn.execute("""
+                select table_schema || '.' || table_name as t,
+                       column_name, data_type
+                from information_schema.columns
+                where table_schema in ('dwd', 'dws', 'ads')
+                order by table_name, ordinal_position
+            """).fetchall()
+    except Exception:
+        return SCHEMA_HINT
+
+    grouped: dict[str, list[str]] = {}
+    for t, col, typ in rows:
+        if t in ALLOWED_TABLES:
+            grouped.setdefault(t, []).append(f"{col} {typ}")
+    if not grouped:
+        return SCHEMA_HINT
+
+    lines = ["可用表与真实字段（只允许查询这些表，列名必须逐字匹配）："]
+    for t in sorted(grouped):
+        lines.append(f"- {t}({', '.join(grouped[t])})")
+    return "\n".join(lines)
+
+
 SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 PostgreSQL 只读查询。
 
 硬约束：
@@ -76,6 +113,15 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
 5. 判断「上个月」「这个月」时，请以 (select max(ts) from dwd.dwd_event_detail) 为基准，
    不要用 now()——数据是历史快照，用 now() 会永远查出 0 行。
 6. 结果列名用英文小写下划线。
+7. 数据模型使用规则（违反会被判为答错）：
+   - 需要按渠道 / 套餐 / 国家 / 产品分析留存或转化，用 dwd.dwd_event_detail 现算；
+     ads.ads_cohort_retention 只有注册月维度，没有 channel / plan 列。
+   - 问「阈值 / 预警线 / 卡在多少分合适」，用 ads.ads_health_threshold_curve，
+     这一张表就是扫不同阈值后的召回率与精确率。
+   - 问「获客成本 / 回收期 / 值不值」，用 ads.ads_channel_roi。
+   - 问「邀请队友 / 席位 / 团队规模对留存的影响」，用 ads.ads_seat_expansion。
+   - 判断「多久不来了 / 第几天流失」，用 dwd 按用户首次活跃日推算，
+     不要假设表里有现成的天数列。
 只输出 SQL，不要解释，不要 markdown 代码块。"""
 
 
@@ -107,7 +153,7 @@ def build_prompt(question: str, hits: list[dict]) -> str:
         ensure_ascii=False, indent=2,
     )
     return (
-        f"{SYSTEM_PROMPT}\n\n{SCHEMA_HINT}\n\n"
+        f"{SYSTEM_PROMPT}\n\n{dynamic_schema()}\n\n"
         f"指标定义：\n{metric_block}\n\n用户问题：{question}\nSQL:"
     )
 
@@ -155,6 +201,69 @@ def _execute(sql: str) -> dict:
                       for v in r] for r in rows]}
 
 
+MAX_REPAIR = int(os.getenv("LLM_MAX_REPAIR", "2"))
+
+
+def rule_confident(question: str, sql: str) -> bool:
+    """规则命中不等于规则答对。这里检查「问题的意图」和「SQL 的结构」是否对得上。
+
+    为什么需要这一层：规则引擎只会查「事实」，不会回答「决策」问题。
+    问「健康分卡在多少合适」，它会给一张健康分分布表——语法没问题，
+    但它答的不是被问的问题。这种时候必须让位给模型。
+
+    代价要说清楚：放宽这个检查，规则覆盖率高、成本低，但答非所问变多；
+    收紧，成本上升但更准。当前取的是「宁可多花一次模型调用，也别答错」。
+    """
+    q = question
+    low = sql.lower()
+
+    # 问「谁最多/哪个最好」，SQL 却没有排序 → 答非所问
+    if re.search(r"最多|最少|最高|最低|排名|哪个|最不", q) and "order by" not in low:
+        return False
+
+    # 问「哪个月/按月/趋势」，SQL 却没按月聚合
+    if re.search(r"哪个月|什么时候|每月|按月|趋势|走势", q) and "date_trunc" not in low:
+        return False
+
+    # 问「该定多少/多少合适」属于决策问题，规则只能查描述性事实
+    if re.search(r"该定|多少合适|卡在|设成|怎么定|最优|建议", q) and "threshold" not in low:
+        return False
+
+    return True
+
+
+def _client():
+    from openai import OpenAI
+
+    return OpenAI(
+        base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),
+        api_key=os.getenv("LLM_API_KEY", ""),
+        timeout=float(os.getenv("LLM_TIMEOUT", "30")),
+        max_retries=int(os.getenv("LLM_RETRIES", "1")),
+    )
+
+
+def repair_llm(question: str, bad_sql: str, error: str) -> str:
+    """把数据库的真实报错回喂给模型，让它自己改。
+
+    小模型最容易编列名。比起在 prompt 里反复强调"不要编造"，
+    给它看 Postgres 的原话更有效——这是 Text-to-SQL 的标准做法。
+    """
+    prompt = (
+        f"{SYSTEM_PROMPT}\n\n{dynamic_schema()}\n\n"
+        f"用户问题：{question}\n\n"
+        f"你上一次生成的 SQL 执行失败了：\n{bad_sql}\n\n"
+        f"数据库返回的错误：\n{error}\n\n"
+        f"请只修正这个错误，重新输出一条可执行的 SQL，不要解释。"
+    )
+    resp = _client().chat.completions.create(
+        model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0,
+    )
+    return clean_sql(resp.choices[0].message.content or "")
+
+
 def ask(question: str, engine: str | None = None) -> dict:
     load_env()  # .env 里的 LLM_* 与 NL2SQL_ENGINE 要在这里就生效
     engine = (engine or os.getenv("NL2SQL_ENGINE") or "rule").strip().lower()
@@ -166,11 +275,12 @@ def ask(question: str, engine: str | None = None) -> dict:
     if not ok:
         return {"ok": False, "reason": reason, "sql": "", "engine": "question-guard"}
 
-    sql, metric = None, ""
-    used = "rule"
+    sql, metric, used = None, "", "rule"
 
     if engine in ("rule", "auto"):
         sql, metric = compile_sql(question)
+        if sql and engine == "auto" and not rule_confident(question, sql):
+            sql = None  # 规则答非所问，交给模型
 
     if sql is None and engine in ("llm", "auto"):
         try:
@@ -184,20 +294,28 @@ def ask(question: str, engine: str | None = None) -> dict:
         return {"ok": False, "reason": "问题超出当前口径范围，建议换一种问法",
                 "sql": "", "engine": "rule"}
 
-    # 第二段：SQL 能不能执行
-    ok, reason = guard(sql)
-    if not ok:
-        return {"ok": False, "reason": reason, "sql": sql,
-                "metric": metric, "engine": used}
+    # 第二段：校验 → 执行 →（仅模型生成时）自修复
+    repairs = 0
+    while True:
+        ok, reason = guard(sql)
+        if not ok:
+            return {"ok": False, "reason": reason, "sql": sql,
+                    "metric": metric, "engine": used, "repairs": repairs}
 
-    sql = enforce_limit(sql)
-    try:
-        out = _execute(sql)
-    except Exception as exc:
-        return {"ok": False, "reason": f"执行失败：{exc}", "sql": sql,
-                "metric": metric, "engine": used}
-    out.update({"metric": metric, "engine": used})
-    return out
+        try:
+            out = _execute(enforce_limit(sql))
+            out.update({"metric": metric, "engine": used, "repairs": repairs})
+            return out
+        except Exception as exc:
+            if used != "llm" or repairs >= MAX_REPAIR:
+                return {"ok": False, "reason": f"执行失败：{exc}", "sql": sql,
+                        "metric": metric, "engine": used, "repairs": repairs}
+            repairs += 1
+            try:
+                sql = repair_llm(question, sql, str(exc))
+            except Exception as rexc:
+                return {"ok": False, "reason": f"自修复失败：{rexc}", "sql": sql,
+                        "metric": metric, "engine": used, "repairs": repairs}
 
 
 if __name__ == "__main__":
