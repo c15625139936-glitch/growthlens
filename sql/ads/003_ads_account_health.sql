@@ -15,6 +15,7 @@ base AS (
         max(e.plan)                                        AS plan,
         max(e.channel)                                     AS channel,
         max(e.ts)                                          AS last_active,
+        (a.ref_ts::date - max(e.ts)::date)                  AS days_silent,
         a.ref_ts,
         count(DISTINCT e.ts::date)
           FILTER (WHERE e.ts > a.ref_ts - interval '7 days')  AS active_days_7d,
@@ -40,6 +41,13 @@ scored AS (
 )
 SELECT
     account_id, plan, channel, last_active, ref_ts,
+    days_silent,
+    -- 沉默流失：超过 30 天没有任何行为，且从未 cancel。
+    -- 这类账号在 health_band 里仍是 risk（分数 25），但它们已经走了，
+    -- 打电话过去只会听到「我们早就不用了」。所以单独标出来，
+    -- 让「可挽回名单」用它做筛选，而不是靠重新定义 health_band
+    -- （改 band 会让 006 阈值回测的流失标签变成「用沉默预测沉默」）。
+    days_silent > 30 AS is_silent,
     pay_cnt > 0 AS is_paid,
     active_days_7d, feature_cnt_30d, max_quota_pct, quota_hit_cnt,
     invite_cnt, cancel_cnt,

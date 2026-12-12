@@ -79,8 +79,9 @@ SCHEMA_HINT = """
 
 【ads.ads_account_health】以下列只属于这张表：
   account_id, plan, channel, last_active, active_days_7d, feature_cnt_30d,
-  max_quota_pct, quota_hit_cnt, health_score, health_band
+  max_quota_pct, quota_hit_cnt, health_score, health_band, days_silent, is_silent
   health_band 取值：healthy / watch / risk / churned
+  days_silent 是距数据基准日的天数；is_silent 为真表示已沉默超过 30 天（没 cancel 但不再使用）
 
 【ads.ads_channel_roi】以下列只属于这张表：
   channel, signup_users, paid_users, spend, net_revenue, arppu, cac, ltv,

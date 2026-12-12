@@ -68,15 +68,23 @@ health = q("""
 """)
 
 risk_list = q("""
-    select account_id, plan, health_score, active_days_7d, feature_cnt_30d,
-           last_active::date as last_active
+    select account_id, plan, health_score, days_silent, active_days_7d,
+           feature_cnt_30d, last_active::date as last_active
     from ads.ads_account_health
-    where is_paid and health_band in ('risk', 'watch')
+    where is_paid
+      and health_band in ('risk', 'watch')
+      and coalesce(is_silent, false) = false
     order by case plan when 'scale' then 0 when 'growth' then 1
                        when 'starter' then 2 else 3 end,
-             health_score asc
+             health_score asc,
+             days_silent asc
     limit 20
 """)
+
+silent_paid = int(q("""
+    select count(*) cnt from ads.ads_account_health
+    where is_paid and coalesce(is_silent, false)
+""").iloc[0, 0])
 
 base_date = str(q("select max(ts) d from dwd.dwd_event_detail").iloc[0, 0])[:10]
 
@@ -197,24 +205,31 @@ with tab3:
     st.altair_chart(bar)
     st.caption("risk 与 watch 段就是运营每天要看的两张名单。")
 
-    st.markdown("**优先触达名单**：按客单价排序，scale 客户排最前。")
-    st.dataframe(
-        risk_list,
-        width="stretch",
-        hide_index=True,
-        column_config={
-            "account_id": "账号",
-            "plan": "套餐",
-            "health_score": st.column_config.NumberColumn("健康分", format="%d"),
-            "active_days_7d": "近7天活跃",
-            "feature_cnt_30d": "近30天功能数",
-            "last_active": "最后活跃",
-        },
+    st.markdown(
+        f"**可挽回名单**：近 30 天内仍有行为、健康分最低的 20 个付费客户，按客单价排序。"
+        f"另有 {silent_paid:,} 个付费账号沉默超过 30 天，已单独标记，不占名单名额。"
     )
-    st.info(
-        "动作建议：先打电话给 risk 段里 plan=scale 的客户，"
-        "客单最高、挽回收益最大；watch 段用邮件批量推送新功能。"
-    )
+    if risk_list.empty:
+        st.info("当前没有可挽回客户：所有 risk 与 watch 账号都已沉默超过 30 天。")
+    else:
+        st.dataframe(
+            risk_list,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "account_id": "账号",
+                "plan": "套餐",
+                "health_score": st.column_config.NumberColumn("健康分", format="%d"),
+                "days_silent": st.column_config.NumberColumn("距今天数", format="%d"),
+                "active_days_7d": "近7天活跃",
+                "feature_cnt_30d": "近30天功能数",
+                "last_active": "最后活跃",
+            },
+        )
+        st.info(
+            "动作建议：先打电话给 risk 段里的 scale 客户，客单最高、挽回收益最大；"
+            "名单里「距今天数」越小的越值得优先打；watch 段用邮件批量推送新功能。"
+        )
 
 # ---------- 智能问答 ----------
 with tab4:
