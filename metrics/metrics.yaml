@@ -112,3 +112,191 @@
   dimensions: [product_id, channel, month]
   grain: user
   owner: growth
+# ---------- 获客效率 ----------
+- name: cac
+  label: 获客成本
+  synonyms: [CAC, 获客单价, 单个付费客户成本]
+  formula: channel_spend / paid_users
+  tables: [ads.ads_channel_roi]
+  dimensions: [channel, month]
+  grain: channel
+  owner: growth
+  note: 成本用「每注册成本」口径，与投放后台的真实花费对齐后替换 cost CTE
+
+- name: ltv
+  label: 客户生命周期价值
+  synonyms: [LTV, 生命周期价值, 客户价值]
+  formula: arppu * gross_margin / monthly_churn
+  tables: [ads.ads_channel_roi]
+  dimensions: [channel, plan]
+  grain: channel
+  owner: revenue
+  note: 假设毛利率 80%、月流失 5%；这两个假设一变，LTV 全部要重算
+
+- name: ltv_cac_ratio
+  label: LTV/CAC 比值
+  synonyms: [LTV比CAC, 投放效率, 单位经济模型]
+  formula: ltv / cac
+  tables: [ads.ads_channel_roi]
+  dimensions: [channel]
+  grain: channel
+  owner: growth
+  note: 低于 3 视为不健康；organic 无成本，分母为 0 不参与排序
+
+- name: payback_months
+  label: 回收期
+  synonyms: [回本周期, 回收周期, payback]
+  formula: cac / (arppu * gross_margin)
+  tables: [ads.ads_channel_roi]
+  dimensions: [channel]
+  grain: channel
+  owner: revenue
+  note: 回收期必须短于客户平均寿命（1/月流失率），否则渠道在做亏本买卖
+
+- name: channel_roi_pct
+  label: 渠道投入产出比
+  synonyms: [ROI, 投产比, 渠道回报]
+  formula: net_revenue / spend * 100
+  tables: [ads.ads_channel_roi]
+  dimensions: [channel]
+  grain: channel
+  owner: revenue
+
+# ---------- 激活质量 ----------
+- name: signup_to_trial_rate
+  label: 注册转试用率
+  synonyms: [注册转化率, 试用点击率]
+  formula: trial_users / signup_users
+  tables: [ads.ads_funnel]
+  dimensions: [channel, product_id, country]
+  grain: user
+  owner: growth
+
+- name: time_to_activation_hours
+  label: 激活耗时
+  synonyms: [激活时长, 首次价值时间, TTFV]
+  formula: median(activation_ts - signup_ts) in hours
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, product_id]
+  grain: user
+  owner: growth
+  note: 中位数而非均值，避免少数极慢用户拉偏结论
+
+- name: feature_adoption_rate
+  label: 功能覆盖率
+  synonyms: [功能渗透率, 功能使用广度]
+  formula: accounts with feature_cnt_30d >= 3 / paid accounts
+  tables: [ads.ads_account_health]
+  dimensions: [plan, channel]
+  grain: account
+  owner: product
+  note: 覆盖 3 个以上功能是留下来的强信号，与健康分第二项同源
+
+- name: quota_hit_rate
+  label: 配额命中率
+  synonyms: [限额触发率, 配额打满]
+  formula: accounts with quota_hit_cnt > 0 / paid accounts
+  tables: [ads.ads_account_health]
+  dimensions: [plan]
+  grain: account
+  owner: product
+  note: 配额打满是升级信号，也是健康分里唯一「越高越好」的负向指标
+
+- name: checkout_users
+  label: 进入结算用户数
+  synonyms: [结算人数, 下单人数]
+  formula: count(distinct user_id) where event_name = 'checkout_start'
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, plan]
+  grain: user
+  owner: growth
+
+- name: activation_to_checkout_rate
+  label: 激活转结算率
+  synonyms: [激活到下单, 结算转化]
+  formula: checkout_users / activated_users
+  tables: [ads.ads_funnel]
+  dimensions: [channel, plan]
+  grain: user
+  owner: growth
+  note: 这一环掉得多，说明定价页或套餐设计有问题，不是产品问题
+
+# ---------- 活跃与留存 ----------
+- name: wau
+  label: 周活跃用户数
+  synonyms: [WAU, 周活]
+  formula: count(distinct user_id) where event_name = 'feature_use' group by week
+  tables: [dws.dws_user_day]
+  dimensions: [product_id, channel, week]
+  grain: user
+  owner: growth
+
+- name: retention_d7
+  label: 7 日留存率
+  synonyms: [次周留存, D7 留存]
+  formula: users active on day 7 / users signed up on day 0
+  tables: [ads.ads_cohort_retention]
+  dimensions: [channel, product_id, signup_month]
+  grain: user
+  owner: growth
+
+- name: retention_d30
+  label: 30 日留存率
+  synonyms: [月留存, D30 留存]
+  formula: users active on day 30 / users signed up on day 0
+  tables: [ads.ads_cohort_retention]
+  dimensions: [channel, product_id, signup_month]
+  grain: user
+  owner: growth
+  note: 对比不同注册月，数字应变好；变差说明拉新质量下降或产品退步
+
+# ---------- 席位扩张 ----------
+- name: seats_per_account
+  label: 账号平均席位数
+  synonyms: [席位密度, 人均席位, 团队规模]
+  formula: avg(member_cnt) per paid account
+  tables: [ads.ads_seat_expansion]
+  dimensions: [plan, channel]
+  grain: account
+  owner: product
+  note: ToB 产品的核心扩张指标，单席账号几乎不可能是长期健康客户
+
+- name: invite_rate
+  label: 邀请率
+  synonyms: [邀请渗透率, 拉人比例]
+  formula: accounts with invite_cnt > 0 / paid accounts
+  tables: [ads.ads_seat_expansion]
+  dimensions: [plan, channel]
+  grain: account
+  owner: product
+
+- name: seat_expansion_churn_lift
+  label: 席位扩张留存增益
+  synonyms: [邀请留存差, 扩张效果]
+  formula: churn(invite=0) - churn(invite>0)
+  tables: [ads.ads_seat_expansion]
+  dimensions: [plan]
+  grain: account
+  owner: growth
+  note: 当前约 10 个百分点；这是「邀请功能该不该做」的量化依据
+
+# ---------- 数据健康 ----------
+- name: event_freshness_hours
+  label: 数据新鲜度
+  synonyms: [数据延迟, 新鲜度, 延迟时长]
+  formula: now() - max(ts) in dwd.dwd_event_detail
+  tables: [dwd.dwd_event_detail]
+  dimensions: []
+  grain: global
+  owner: data
+  note: 超过 24 小时说明链路断了；健康分曾因忽略这一点被判错
+
+- name: quality_pass_rate
+  label: 质量规则通过率
+  synonyms: [质检通过率, 规则通过率]
+  formula: passed_rules / total_rules
+  tables: [dwd.dwd_event_detail]
+  dimensions: [rule_type]
+  grain: global
+  owner: data
+  note: blocker 级失败一票否决，不参与平均
