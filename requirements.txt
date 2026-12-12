@@ -5,3 +5,4 @@ openai>=1.30
 faker>=25.0
 streamlit>=1.36
 pandas>=2.2
+altair>=5.0
