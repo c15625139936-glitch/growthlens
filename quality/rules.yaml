@@ -82,6 +82,21 @@ rules:
     severity: blocker
     owner: data
 
+  # 防「ETL 中途失败但下游照跑」的静默故障：
+  # 建表语句报错回滚时旧表还在，下游读旧数据，其它规则照样全绿。
+  - id: q_dwd_matches_ods
+    type: completeness
+    table: dwd.dwd_event_detail
+    sql: >
+      SELECT CASE
+               WHEN abs((SELECT count(*) FROM dwd.dwd_event_detail)
+                      - (SELECT count(DISTINCT payload->>'event_id') FROM ods.ods_events)) <= 10
+               THEN 0 ELSE 1
+             END
+    expect: 0
+    severity: blocker
+    owner: data
+
   - id: q_pii_no_plaintext
     type: completeness
     table: dwd.dwd_event_detail
