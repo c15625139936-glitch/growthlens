@@ -128,7 +128,7 @@
   synonyms: [LTV, 生命周期价值, 客户价值]
   formula: 直接取 ads.ads_channel_roi.ltv 列（已含毛利率与流失假设，不要重算）
   tables: [ads.ads_channel_roi]
-  dimensions: [channel, plan]
+  dimensions: [channel]
   grain: channel
   owner: revenue
   note: 假设毛利率 80%、月流失 5%；这两个假设一变，LTV 全部要重算
@@ -166,9 +166,9 @@
 - name: signup_to_trial_rate
   label: 注册转试用率
   synonyms: [注册转化率, 试用点击率]
-  formula: trial_users / signup_users
+  formula: 直接取 ads.ads_funnel 的 trial_users / signup_users 两列相除
   tables: [ads.ads_funnel]
-  dimensions: [channel, product_id, country]
+  dimensions: [channel]
   grain: user
   owner: growth
 
@@ -214,9 +214,9 @@
 - name: activation_to_checkout_rate
   label: 激活转结算率
   synonyms: [激活到下单, 结算转化]
-  formula: checkout_users / activated_users
+  formula: 直接取 ads.ads_funnel 的 checkout_users / activated_users 两列相除
   tables: [ads.ads_funnel]
-  dimensions: [channel, plan]
+  dimensions: [channel]
   grain: user
   owner: growth
   note: 这一环掉得多，说明定价页或套餐设计有问题，不是产品问题
@@ -234,18 +234,18 @@
 - name: retention_d7
   label: 7 日留存率
   synonyms: [次周留存, D7 留存]
-  formula: users active on day 7 / users signed up on day 0
-  tables: [ads.ads_cohort_retention]
-  dimensions: [channel, product_id, signup_month]
+  formula: 用 dwd.dwd_event_detail 现算——注册日为 day0，day7 当天有任意事件的 user 数 / 该批注册 user 数
+  tables: [dwd.dwd_event_detail]
+  dimensions: [signup_month, channel]
   grain: user
   owner: growth
 
 - name: retention_d30
   label: 30 日留存率
   synonyms: [月留存, D30 留存]
-  formula: users active on day 30 / users signed up on day 0
-  tables: [ads.ads_cohort_retention]
-  dimensions: [channel, product_id, signup_month]
+  formula: 用 dwd.dwd_event_detail 现算——注册日为 day0，day30 当天有任意事件的 user 数 / 该批注册 user 数
+  tables: [dwd.dwd_event_detail]
+  dimensions: [signup_month, channel]
   grain: user
   owner: growth
   note: 对比不同注册月，数字应变好；变差说明拉新质量下降或产品退步
@@ -254,9 +254,9 @@
 - name: seats_per_account
   label: 账号平均席位数
   synonyms: [席位密度, 人均席位, 团队规模]
-  formula: avg(member_cnt) per paid account
+  formula: 直接取 ads.ads_seat_expansion.avg_members 列（按 invite_bucket 分好桶）
   tables: [ads.ads_seat_expansion]
-  dimensions: [plan, channel]
+  dimensions: [invite_bucket]
   grain: account
   owner: product
   note: ToB 产品的核心扩张指标，单席账号几乎不可能是长期健康客户
@@ -264,9 +264,9 @@
 - name: invite_rate
   label: 邀请率
   synonyms: [邀请渗透率, 拉人比例]
-  formula: accounts with invite_cnt > 0 / paid accounts
+  formula: 直接取 ads.ads_seat_expansion 的 invite_bucket 与 accounts 两列（按桶看账户数占比）
   tables: [ads.ads_seat_expansion]
-  dimensions: [plan, channel]
+  dimensions: [invite_bucket]
   grain: account
   owner: product
 
@@ -275,7 +275,7 @@
   synonyms: [阈值, 预警线, 卡在多少, 多少分合适, 健康分阈值, 分界线, 最优阈值, 拦截线]
   formula: recall / precision / caught_accounts per threshold (40..90)
   tables: [ads.ads_health_threshold_curve]
-  dimensions: [threshold, health_band]
+  dimensions: [threshold]
   grain: threshold
   owner: growth
   note: 每个阈值一行，告诉你扫到多少客户、漏掉多少、误伤多少；经济最优点在 50 分附近
@@ -285,8 +285,8 @@
   synonyms: [邀请留存差, 扩张效果, 拉人, 拉进来, 拉队友, 邀请队友, 带人进来, 同行, 同事]
   formula: 直接取 ads.ads_seat_expansion 的 invite_bucket 与 churn_rate_pct，用 invite_bucket='0' 行减非 0 行（同表两行对比，不要 JOIN 事件表）
   tables: [ads.ads_seat_expansion]
-  dimensions: [plan]
-  grain: account
+  dimensions: [invite_bucket]
+  grain: invite_bucket
   owner: growth
   note: 当前约 10 个百分点；这是「邀请功能该不该做」的量化依据
 
@@ -301,12 +301,3 @@
   owner: data
   note: 超过 24 小时说明链路断了；健康分曾因忽略这一点被判错
 
-- name: quality_pass_rate
-  label: 质量规则通过率
-  synonyms: [质检通过率, 规则通过率]
-  formula: passed_rules / total_rules
-  tables: [dwd.dwd_event_detail]
-  dimensions: [rule_type]
-  grain: global
-  owner: data
-  note: blocker 级失败一票否决，不参与平均

@@ -71,6 +71,9 @@ eval-llm:
 eval-holdout:
 	$(PY) -m eval.run_blind --engine llm --verbose --set holdout
 
+verify:
+	$(PY) -m eval.run_blind --engine llm --set verify --summary-only
+
 ask:
 	$(PY) -m ai.nl2sql "$(Q)"
 

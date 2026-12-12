@@ -19,6 +19,7 @@ from eval.run_eval import judge
 
 BLIND = Path(__file__).with_name("eval_set_blind.jsonl")
 HOLDOUT = Path(__file__).with_name("eval_set_holdout.jsonl")
+VERIFY = Path(__file__).with_name("eval_set_verify.jsonl")
 
 
 def main() -> None:
@@ -26,11 +27,14 @@ def main() -> None:
     ap.add_argument("--engine", default="rule", choices=["rule", "llm", "auto"])
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--dry", action="store_true", help="只生成 SQL 不执行（无数据库时用）")
-    ap.add_argument("--set", default="blind", choices=["blind", "holdout"],
-                    help="blind=盲测 15 条；holdout=留出 20 条（未参与任何调优）")
+    ap.add_argument("--set", default="blind", choices=["blind", "holdout", "verify"],
+                    help="blind=盲测 15 条；holdout=留出 20 条（已作废为开发集）；"
+                         "verify=验收集 15 条（一次性，只看总分）")
+    ap.add_argument("--summary-only", action="store_true",
+                    help="只输出总分，不输出逐题——防止看到失败项后再去改代码，把验证集也污染掉")
     args = ap.parse_args()
 
-    src = HOLDOUT if args.set == "holdout" else BLIND
+    src = {"holdout": HOLDOUT, "verify": VERIFY}.get(args.set, BLIND)
     items = [json.loads(l) for l in src.read_text(encoding="utf-8").splitlines() if l.strip()]
     passed = 0
 
@@ -39,8 +43,9 @@ def main() -> None:
         ok, why = judge(it, res)
         passed += ok
         flag = "PASS" if ok else "FAIL"
-        print(f"[{flag}] {it['id']} {it['q'][:26]:28} {why}")
-        if not ok and args.verbose:
+        if not args.summary_only:
+            print(f"[{flag}] {it['id']} {it['q'][:26]:28} {why}")
+        if not ok and args.verbose and not args.summary_only:
             print(f"       reason: {res.get('reason', '')[:160]}")
             full = (res.get("sql") or "").strip()
             print("       sql   : " + full.replace("\n", "\n                "))
