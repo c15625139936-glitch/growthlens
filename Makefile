@@ -2,7 +2,7 @@
 USERS ?= 5000
 PY ?= python3
 
-.PHONY: help up down psql install db-init seed dwd dws ads check eval stream-up stream-sql
+.PHONY: help up down psql install db-init seed dwd dws ads check eval stream stream-demo stream-up stream-sql
 
 help:
 	@echo "make up        起 Postgres / MinIO / Metabase"
@@ -14,6 +14,8 @@ help:
 	@echo "make ads       产出 ADS 结果表"
 	@echo "make check     数仓自检 + 单测"
 	@echo "make eval      跑 30 条评测集"
+	@echo "make stream    实时链路：回放事件并和离线结果对账"
+	@echo "make stream-demo  迟到事件演示（水位线 vs allowed lateness）"
 
 up:
 	docker compose up -d
@@ -41,7 +43,7 @@ dws:
 	$(PY) -m scripts.run_sql sql/dws/001_dws_user_day.sql
 
 ads:
-	$(PY) -m scripts.run_sql sql/ads/001_ads_funnel.sql sql/ads/002_ads_cohort_retention.sql sql/ads/003_ads_account_health.sql
+	$(PY) -m scripts.run_sql sql/ads/001_ads_funnel.sql sql/ads/002_ads_cohort_retention.sql sql/ads/003_ads_account_health.sql sql/ads/004_ads_channel_roi.sql sql/ads/005_ads_seat_expansion.sql
 
 all: db-init seed dwd dws ads
 
@@ -51,6 +53,13 @@ check:
 
 eval:
 	$(PY) -m eval.run_eval
+
+stream:
+	$(PY) -m scripts.run_sql sql/stream/001_stream_tables.sql
+	$(PY) -m streams.consumer --reset --verify
+
+stream-demo:
+	$(PY) -m streams.lateness_demo
 
 stream-up:
 	docker compose -f docker-compose.stream.yml up -d
