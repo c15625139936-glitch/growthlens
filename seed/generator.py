@@ -87,7 +87,7 @@ def build_user(idx: int, t_min: datetime, t_max: datetime) -> list[dict]:
                               features_used=len(used_features)))
 
     t_pay = t_trial + timedelta(days=random.randint(3, 13), hours=random.randint(0, 20))
-    paid = activated and random.random() < C.TRIAL_TO_PAID[channel]
+    paid = activated and random.random() < C.PAID_RATE_AFTER_ACTIVATION[channel]
     if not paid:
         return events
 

@@ -49,7 +49,13 @@ make dwd           # 清洗：去重、脱敏、会话化
 make check         # 跑一遍数仓自检
 ```
 
-跑完打开 http://localhost:3000 用 Metabase 连 Postgres，就能看到第一批数。
+跑完看一眼板（不依赖 Docker，秒起）：
+
+```bash
+streamlit run dashboard/app.py
+```
+
+打开 http://localhost:8501 就是三张核心视图：渠道漏斗、同期群留存、客户健康。
 
 ## 造数的原则
 

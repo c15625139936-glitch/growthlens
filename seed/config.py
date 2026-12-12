@@ -23,13 +23,21 @@ ACTIVATION_RATE = {
     "community": 0.48,
 }
 
-# 渠道 → 试用转付费率
-TRIAL_TO_PAID = {
+# 渠道 → 激活后的付费概率（注意：不是试用转付费率）
+# 实际试用转付费率 = 激活率 × 该值，例如 referral 0.61 × 0.16 ≈ 0.098
+# 这个区分在做口径讲解时会被追问，名字必须说清
+PAID_RATE_AFTER_ACTIVATION = {
     "content": 0.09,
     "organic": 0.07,
     "ads": 0.04,
     "referral": 0.16,
     "community": 0.12,
+}
+
+# 便于自查：预期的试用转付费率（= 激活率 × 付费概率）
+EXPECTED_TRIAL_TO_PAID = {
+    ch: round(ACTIVATION_RATE[ch] * PAID_RATE_AFTER_ACTIVATION[ch], 4)
+    for ch in ACTIVATION_RATE
 }
 
 # 进入试用页的比例
