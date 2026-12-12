@@ -58,20 +58,45 @@ EVENT_ENUM_NOTE = """dwd.dwd_event_detail.event_name 只能取以下 12 个值�
 付费是 purchase，注册是 signup，试用是 trial_start，激活是 activation。"""
 
 SCHEMA_HINT = """
-可用表与字段（只允许查询这些表）：
-- dwd.dwd_event_detail(event_id, event_name, ts, user_id, account_id, product_id,
-  channel, plan, session_id, feature_key, quota_pct, amount, pay_plan, sentiment, reason, country)
+可用表与字段（只允许查询这些表，列名必须逐字匹配）：
+
+【dwd.dwd_event_detail】以下列只属于这张表，不能用到别的表上：
+  event_id, event_name, ts, user_id, account_id, product_id, channel, plan,
+  session_id, feature_key, quota_pct, amount, pay_plan, sentiment, reason, country
   event_name 取值：signup, trial_start, activation, feature_use, quota_hit,
   checkout_start, purchase, refund, cancel, page_view, invite_sent, feedback_submit
-- dws.dws_user_day(user_id, account_id, product_id, channel, plan, d, use_cnt,
-  feature_cnt, quota_hit_cnt, max_quota_pct, pay_amount)
-- ads.ads_funnel(channel, signup_users, trial_users, activated_users, checkout_users,
-  paid_users, signup_to_trial, trial_to_activation, activation_to_checkout, trial_to_paid)
-- ads.ads_cohort_retention(cohort_month, month_no, users, cohort_size, retention)
-- ads.ads_account_health(account_id, plan, channel, last_active, active_days_7d,
-  feature_cnt_30d, max_quota_pct, quota_hit_cnt, health_score, health_band)
-- ads.ads_channel_roi(channel, ..., cac, ltv, roi_pct, payback_months)
-- ads.ads_seat_expansion(invite_bucket, accounts, churn_rate, avg_health)
+
+【dws.dws_user_day】以下列只属于这张表：
+  user_id, account_id, product_id, channel, plan, d, use_cnt, feature_cnt,
+  quota_hit_cnt, max_quota_pct, pay_amount
+
+【ads.ads_funnel】以下列只属于这张表：
+  channel, signup_users, trial_users, activated_users, checkout_users, paid_users,
+  signup_to_trial, trial_to_activation, activation_to_checkout, trial_to_paid
+
+【ads.ads_cohort_retention】以下列只属于这张表：
+  cohort_month, month_no, users, cohort_size, retention
+
+【ads.ads_account_health】以下列只属于这张表：
+  account_id, plan, channel, last_active, active_days_7d, feature_cnt_30d,
+  max_quota_pct, quota_hit_cnt, health_score, health_band
+  health_band 取值：healthy / watch / risk / churned
+
+【ads.ads_channel_roi】以下列只属于这张表：
+  channel, signup_users, paid_users, spend, net_revenue, arppu, cac, ltv,
+  ltv_cac, payback_months, roi_pct
+
+【ads.ads_seat_expansion】以下列只属于这张表：
+  invite_bucket, accounts, avg_members, avg_health, churn_rate_pct,
+  avg_revenue, total_revenue, revenue_share_pct
+
+【ads.ads_health_threshold_curve】以下列只属于这张表：
+  threshold, accounts, churners, caught_churners, false_alarms,
+  recall_pct, precision_pct, f1_pct
+
+跨表查询时，SELECT / WHERE / JOIN ON 里出现的每一列，都必须是它所属那张表的列；
+不同表之间列名不通用（health_band 只在 account_health，invite_bucket 只在 seat_expansion，
+churn_rate_pct 只在 seat_expansion）。
 """
 
 SCHEMA_HINT = SCHEMA_HINT + "\n" + EVENT_ENUM_NOTE
@@ -109,9 +134,26 @@ def _schema_map() -> dict[str, list[str]] | None:
 
 
 def _render(grouped: dict[str, list[str]]) -> str:
+    """一表一段地渲染，不用一行塞完。
+
+    原来把 8 张表写成 8 行 `- table(col type, ...)`，模型看到的是
+    一坨并列的列名，于是把 A 表的列用到 B 表上（invite_bucket 写进
+    dwd 的 GROUP BY、health_band 写进阈值表）。分段 + 每段重复一遍
+    「这些列只属于本表」，是最便宜的纠偏手段。
+    """
+    order = ["dwd.dwd_event_detail", *sorted(t for t in grouped if t != "dwd.dwd_event_detail")]
     lines = ["可用表与真实字段（只允许查询这些表，列名必须逐字匹配）："]
-    for t in sorted(grouped):
-        lines.append(f"- {t}({', '.join(grouped[t])})")
+    for t in order:
+        if t not in grouped:
+            continue
+        cols = ", ".join(grouped[t])
+        lines.append(f"\n【{t}】以下列只属于这张表，不能用到别的表上：")
+        lines.append(f"  {cols}")
+    lines.append("")
+    lines.append(
+        "跨表查询时，SELECT / WHERE / JOIN ON 里出现的每一列，"
+        "都必须是它所属那张表的列；不同表之间列名不通用。"
+    )
     lines.append("")
     lines.append(EVENT_ENUM_NOTE)
     return "\n".join(lines)
@@ -148,6 +190,11 @@ TABLE_ROUTES: list[tuple[tuple[str, ...], str, str]] = [
       "划算", "值不值", "投放效率"),
      "ads.ads_channel_roi",
      "问「获客成本 / 回收期 / 值不值」，用 ads.ads_channel_roi"),
+    (("快不行", "不行了", "流失风险", "风险客户", "健康分", "健康度", "预警",
+      "高价值", "优质客户", "大客户"),
+     "ads.ads_account_health",
+     "问「哪些客户要流失 / 快不行了 / 健康分多少 / 高价值客户特征」，"
+     "用 ads.ads_account_health，health_band='risk' 即风险客户"),
     (("邀请", "席位", "拉人", "拉队友", "团队规模", "扩张", "同行", "同事"),
      "ads.ads_seat_expansion",
      "问「邀请队友 / 席位 / 团队规模对留存的影响」，用 ads.ads_seat_expansion"),
@@ -194,6 +241,12 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
    不存在 dwd.event_detail，也不要用别名简写表名本身。
 12. 时间窗用 (select max(ts) from dwd.dwd_event_detail) - INTERVAL '30 days' 这样的加法，
    不要写成 max(ts) > INTERVAL '30 days'（时间戳不能和间隔直接比较）。
+13. 问「某批人里有多少最终做了另一件事」必须分两步：先用子查询圈出这批人，
+    再用 IN / JOIN 去统计他们的后续行为。不要在同一个 WHERE 里既限定 A 事件
+    又统计 B 事件——那样行里根本没有 B，聚合结果恒为 0。
+14. 用两个时间边界夹区间时，下界必须明显早于上界；
+    max(ts) - INTERVAL '1 month' 与 max(ts) - INTERVAL '30 days' 几乎是同一时刻，
+    不能一起当上下界，否则区间为空、结果恒为 0。
 只输出 SQL，不要解释，不要 markdown 代码块。"""
 
 

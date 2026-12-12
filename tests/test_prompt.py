@@ -129,6 +129,38 @@ class TestResultGate(unittest.TestCase):
         self.assertIsNone(result_suspicious(rows, ["channel", "rate"]))
 
 
+class TestSchemaBoundary(unittest.TestCase):
+    """表结构必须能区分列归属，且兜底路径不能过期。
+
+    踩过的坑：兜底 SCHEMA_HINT 里 ads_channel_roi 写成 `channel, ..., cac`（省略号），
+    seat_expansion 写成 churn_rate（真实列是 churn_rate_pct），阈值表整张没列。
+    连不上库时走这条路径，模型拿到的就是一份错的地图。
+    """
+
+    def test_fallback_lists_threshold_table(self):
+        from ai.nl2sql import SCHEMA_HINT
+        self.assertIn("ads.ads_health_threshold_curve", SCHEMA_HINT)
+        self.assertIn("f1_pct", SCHEMA_HINT)
+
+    def test_fallback_uses_real_column_names(self):
+        from ai.nl2sql import SCHEMA_HINT
+        self.assertIn("churn_rate_pct", SCHEMA_HINT)
+        self.assertNotIn("channel, ..., cac", SCHEMA_HINT)
+        self.assertNotIn("churn_rate,", SCHEMA_HINT)
+
+    def test_fallback_marks_table_boundary(self):
+        from ai.nl2sql import SCHEMA_HINT
+        self.assertIn("只属于这张表", SCHEMA_HINT)
+
+    def test_prompt_forbids_single_pass_cohort(self):
+        from ai.nl2sql import SYSTEM_PROMPT
+        self.assertIn("子查询圈出这批人", SYSTEM_PROMPT)
+
+    def test_prompt_warns_empty_interval(self):
+        from ai.nl2sql import SYSTEM_PROMPT
+        self.assertIn("区间为空", SYSTEM_PROMPT)
+
+
 class TestMetricFormulaMatchesSchema(unittest.TestCase):
     """指标口径必须指向真实存在的物理列。
 

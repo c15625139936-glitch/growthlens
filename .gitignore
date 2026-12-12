@@ -9,3 +9,7 @@ data/
 .pytest_cache/
 runs/
 .venv-local/
+
+# 本机工具生成的 skill 目录（符号链接，不入库）
+.agents/
+.claude/
