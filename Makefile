@@ -15,6 +15,9 @@ help:
 	@echo "make dws       汇总到 DWS"
 	@echo "make ads       产出 ADS 结果表"
 	@echo "make check     数仓自检 + 单测"
+	@echo "make dashboard 启动看板 http://localhost:8501"
+	@echo "make baseline  导出 docs/baseline.md 指标快照"
+	@echo "make audit-suggestions  推荐问句编译体检"
 	@echo "make eval      跑 30 条评测集"
 	@echo "make stream    实时链路：回放事件并和离线结果对账"
 	@echo "make stream-demo  迟到事件演示（水位线 vs allowed lateness）"
@@ -61,6 +64,9 @@ baseline:
 
 audit-suggestions:
 	$(PY) -m scripts.audit_suggestions
+
+dashboard:
+	$(PY) -m streamlit run dashboard/app.py
 
 eval:
 	$(PY) -m eval.run_eval
