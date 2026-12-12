@@ -16,12 +16,12 @@ WITH f AS (
 )
 SELECT
     channel,
-    count(*)                                              AS signup_users,
+    count(t_signup)                                       AS signup_users,  -- 只算真注册，排除被邀请进团队的成员
     count(t_trial)                                        AS trial_users,
     count(t_act)                                          AS activated_users,
     count(t_checkout)                                     AS checkout_users,
     count(t_pay)                                          AS paid_users,
-    round(count(t_trial)::numeric    / nullif(count(*), 0), 4)        AS signup_to_trial,
+    round(count(t_trial)::numeric    / nullif(count(t_signup), 0), 4) AS signup_to_trial,
     round(count(t_act)::numeric      / nullif(count(t_trial), 0), 4)  AS trial_to_activation,
     round(count(t_checkout)::numeric / nullif(count(t_act), 0), 4)    AS activation_to_checkout,
     round(count(t_pay)::numeric      / nullif(count(t_trial), 0), 4)  AS trial_to_paid

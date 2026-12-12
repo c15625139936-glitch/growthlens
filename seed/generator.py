@@ -105,14 +105,25 @@ def build_user(idx: int, t_min: datetime, t_max: datetime) -> list[dict]:
                               ["not_useful", "duplicate", "billing_error"])))
         return events
 
+    # 团队席位：ToB 客户付费后会把同事拉进来。有人加入 → 切换成本上升 → 流失率下降，
+    # 这条因果关系直接写进生成逻辑，否则第 2 周的「席位扩张」表只会得出同义反复。
+    seats = max(user["team_size"] - 1, 0)
+    joiners: list[tuple[int, datetime]] = []
+    for m in range(min(seats, 8)):
+        if random.random() < C.JOIN_RATE:
+            joiners.append((m, t_pay + timedelta(days=random.randint(1, 45))))
+    churn_mult = C.JOINER_CHURN_DISCOUNT if joiners else 1.0
+
     # 付费后按周活跃，逐周衰减；月流失概率命中则 cancel
     t_cursor = t_pay
+    cancel_ts = None
     for week in range(1, 40):
-        if random.random() < C.MONTHLY_CHURN / 4.3:
+        if random.random() < C.MONTHLY_CHURN / 4.3 * churn_mult:
+            cancel_ts = t_cursor
             events.append(_ev("cancel", t_cursor,
                               user, reason=random.choice(
                                   ["budget", "low_usage", "switched"])))
-            return events
+            break
         t_cursor = t_pay + timedelta(weeks=week)
         if t_cursor > t_max:
             break
@@ -127,12 +138,26 @@ def build_user(idx: int, t_min: datetime, t_max: datetime) -> list[dict]:
                 events.append(_ev("quota_hit", t_cursor + timedelta(
                     hours=random.randint(0, 100)), user, quota_pct=qt / 100))
 
-    # 邀请同事：B2B 场景里最典型的扩张信号，第 2 周做「席位扩张」分析会用到
-    if random.random() < 0.15:
-        inv_ts = t_pay + timedelta(days=random.randint(1, 30))
-        if inv_ts <= t_max:
-            events.append(_ev("invite_sent", inv_ts, user,
-                              invitee_role=random.choice(["editor", "viewer"])))
+    # 成员入场：每个 joiner 先有一条 invite_sent，再产生自己的使用行为。
+    # 同 account_id、不同 user_id —— 这才是「席位扩张」乃至整个 ToB 分析的数据基础。
+    limit_ts = cancel_ts or t_max
+    for m, join_ts in joiners:
+        if join_ts > limit_ts:
+            continue
+        events.append(_ev("invite_sent",
+                          join_ts - timedelta(days=random.randint(1, 3)),
+                          user, invitee_role=random.choice(["editor", "viewer"])))
+        member = dict(user, user_id=f'{user["user_id"]}_m{m}')
+        feat_pool = C.FEATURES[user["product_id"]]
+        for w in range(1, 40):
+            mt = join_ts + timedelta(weeks=w)
+            if mt > limit_ts:
+                break
+            if random.random() < 0.7:
+                events.append(_ev("feature_use",
+                                  mt + timedelta(hours=random.randint(0, 60)),
+                                  member, feature_key=random.choice(feat_pool),
+                                  quota_pct=random.randint(10, 90) / 100))
 
     fb_ts = t_pay + timedelta(days=random.randint(7, 60))
     if fb_ts <= t_max and random.random() < C.FEEDBACK_RATE:

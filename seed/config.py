@@ -58,6 +58,11 @@ FEATURES = {
 # 月流失率（付费用户）
 MONTHLY_CHURN = 0.05
 
+# 席位扩张：付费后每个可用席位的加入概率，以及有人加入后的流失折扣。
+# 折扣体现「同事都在用 → 切换成本高 → 更容易续费」这条 ToB 常识。
+JOIN_RATE = 0.45
+JOINER_CHURN_DISCOUNT = 0.55
+
 # 退款率
 REFUND_RATE = 0.015
 

@@ -7,4 +7,4 @@ venv/
 data/
 *.log
 .pytest_cache/
-runs/
+runs/.venv-local/
