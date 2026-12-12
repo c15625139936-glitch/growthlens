@@ -68,10 +68,18 @@ health = q("""
     order by cnt desc
 """)
 
-# 可挽回分 = 客单价 × 还能联系上的概率。
+# 可挽回分 = 客单价 × 还能联系上的概率 × 离健康线的缺口。
+#
+# 三个因子各回答一个问题：这个人值多少钱 / 还联系得上吗 / 他病得多重。
+# 前两版只有前两个因子，结果名单顶部全是「今天还在用、健康分 54」的 scale——
+# 按价值算它们该排第一，但打过去只能说「看您用得不多」，对方回「我天天在用」。
+# 缺口因子把它们压下去：健康分 54 只剩 16 分缺口，健康分 41 有 29 分。
+#
 # 排序第一关键字为什么不是套餐：套餐优先会让「沉默 29 天的 scale」压过
 # 「今天还在用的 growth」，而前者一个月费 3,999 的客户只剩 133 元的期望值。
-# 价格取自 seed.config，不在这里重复硬编码。
+# 价格取自 seed.config，不在这里重复硬编码；健康线 70 与 sql/ads/003 的
+# healthy 判定同源（有测试比对两处）。
+HEALTH_LINE = 70
 _PRICE_CASE = " ".join(f"when '{p}' then {v}" for p, v in PLAN_PRICE.items())
 
 # 不带 limit：名额要在筛选之后才切，否则切到 growth 会拿到空表。
@@ -81,7 +89,8 @@ winnable_all = q(f"""
            feature_cnt_30d, last_active::date as last_active,
            round(
              (case plan {_PRICE_CASE} else 0 end)
-             * (1 - least(days_silent, 30)::numeric / 30),
+             * (1 - least(days_silent, 30)::numeric / 30)
+             * (greatest(0, {HEALTH_LINE} - health_score)::numeric / {HEALTH_LINE}),
              0
            ) as winnable
     from ads.ads_account_health
@@ -217,7 +226,8 @@ with tab3:
 
     st.markdown(
         f"**可挽回名单**：近 30 天内仍有行为的付费客户，共 {len(winnable_all):,} 个，"
-        f"按「客单价 × 还能联系上的概率」排序。今天还在用的 scale 值 3,999，沉默 29 天的只剩 133。"
+        f"按「客单价 × 还能联系上的概率 × 离健康线的缺口」排序。"
+        f"同样是今天在用的 scale，健康分 41 值 1,657，健康分 54 只值 914——后者的病还没那么重。"
         f"另有 {silent_paid:,} 个付费账号沉默超过 30 天，已单独标记，不占名额。"
     )
 

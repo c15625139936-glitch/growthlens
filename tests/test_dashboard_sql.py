@@ -57,10 +57,18 @@ class TestAccountHealthSql(unittest.TestCase):
         self.assertNotIn("case plan when 'scale' then 0", order)
 
     def test_winnable_score_uses_plan_price(self):
-        """可挽回分必须是「客单价 × 还能联系上的概率」，价格取自配置。"""
+        """可挽回分必须是「客单价 × 还能联系上的概率 × 缺口」，价格取自配置。"""
         sql = self._risk_sql()
         self.assertIn("(1 - least(days_silent, 30)::numeric / 30)", sql)
+        self.assertIn(
+            "(greatest(0, {HEALTH_LINE} - health_score)::numeric / {HEALTH_LINE})", sql
+        )
         self.assertIn("_PRICE_CASE", sql)
+
+    def test_health_line_matches_health_band(self):
+        """缺口用的健康线必须和 003 里 healthy 的判定同源，两处不能各说各的。"""
+        self.assertIn(">= 70 then 'healthy'", self.sql)
+        self.assertIn("HEALTH_LINE = 70", self.app)
 
     def test_plan_price_single_source(self):
         """价格只允许从 seed.config 取，不许在看板里再抄一份。"""
