@@ -8,7 +8,7 @@ help:
 	@echo "make up        起 Postgres / MinIO / Metabase"
 	@echo "make install   安装 Python 依赖"
 	@echo "make db-init   建库建表"
-	@echo "make seed      造数（USERS=5000 约 20 万事件）"
+	@echo "make seed      造数（USERS=5000 约 3 万事件；USERS=300000 约 200 万）"
 	@echo "make dwd       清洗到 DWD"
 	@echo "make dws       汇总到 DWS"
 	@echo "make ads       产出 ADS 结果表"

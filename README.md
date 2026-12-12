@@ -44,7 +44,7 @@ cp .env.example .env
 make up            # 起 MinIO(9000) / Metabase(3000)
 make install       # 装 Python 依赖
 make db-init       # 建库表：ODS
-make seed          # 造数，默认 5000 用户 / 约 20 万事件
+make seed          # 造数，默认 5000 用户 / 约 3 万事件
 make dwd           # 清洗：去重、脱敏、会话化
 make check         # 跑一遍数仓自检
 ```
@@ -58,7 +58,7 @@ make check         # 跑一遍数仓自检
 ## 规模参数
 
 ```bash
-make seed USERS=50000   # 约 200 万事件，需要 5-10 分钟
+make seed USERS=300000   # 约 180-200 万事件，约 1-2 分钟生成
 ```
 
 ## 数据分级
