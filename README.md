@@ -46,6 +46,24 @@ make dashboard     # 起看板 http://localhost:8501
 
 看板不依赖 Docker，四个视图：渠道漏斗、同期群留存、客户健康、智能问答。
 
+## 看板
+
+渠道漏斗：一眼看出 referral 到 ads 的 9.83% 到 0.89%，柱子和表格同一份数。
+
+<img src="docs/screenshots/01-channel-funnel.png" width="82%" alt="渠道漏斗">
+
+同期群留存：第 0 月约 50%，第 1 月掉到 8%，第 2 月 2%，留存断崖在第一个月。
+
+<img src="docs/screenshots/02-cohort-retention.png" width="82%" alt="同期群留存">
+
+客户健康：顶部是今天该打给谁，三因子可挽回分排序，可按套餐筛。
+
+<img src="docs/screenshots/03-account-health.png" width="82%" alt="客户健康">
+
+智能问答：12 条推荐问句零成本直达，自由问法交模型。
+
+<img src="docs/screenshots/04-ask.png" width="82%" alt="智能问答">
+
 规模版（30 万账号，约 1-2 分钟生成）：
 
 ```bash
