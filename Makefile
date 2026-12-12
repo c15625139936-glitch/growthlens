@@ -37,8 +37,9 @@ install:
 db-init:
 	$(PY) -m scripts.run_sql sql/ods/001_ods_events.sql
 
+# 默认先 truncate：不截断会往旧数据上追加，跑两次得到双倍事件却毫无提示。
 seed:
-	$(PY) -m seed.main --users $(USERS)
+	$(PY) -m seed.main --users $(USERS) --truncate
 
 dwd:
 	$(PY) -m scripts.run_sql sql/dwd/001_dwd_event_detail.sql

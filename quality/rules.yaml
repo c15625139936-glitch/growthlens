@@ -112,3 +112,11 @@ rules:
     expect: 0
     severity: warn
     owner: data
+
+  - id: q_key_dims_not_null
+    type: completeness
+    table: dwd.dwd_event_detail
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE country IS NULL
+    expect: 0
+    severity: blocker
+    owner: data

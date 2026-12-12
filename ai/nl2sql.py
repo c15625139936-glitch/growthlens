@@ -327,6 +327,7 @@ def repair_llm(question: str, bad_sql: str, error: str) -> str:
     小模型最容易编列名。比起在 prompt 里反复强调"不要编造"，
     给它看 Postgres 的原话更有效——这是 Text-to-SQL 的标准做法。
     """
+    hits = recall(question, load_metrics())
     prompt = (
         f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits))}\n\n"
         f"用户问题：{question}\n\n"

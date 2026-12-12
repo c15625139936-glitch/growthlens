@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import time
 
 import psycopg
@@ -26,7 +27,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--users", type=int, default=5000)
     ap.add_argument("--truncate", action="store_true", help="先清空 ODS")
+    ap.add_argument("--seed", type=int, default=42, help="随机种子，固定后造数可复现")
     args = ap.parse_args()
+
+    # 固定种子：造数必须可复现，否则「同样的代码跑出两套数字」，
+    # 没法回答「你这个指标怎么变的」。
+    random.seed(args.seed)
 
     t0 = time.time()
     events = build_all(args.users)

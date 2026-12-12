@@ -32,7 +32,9 @@ def _ev(name: str, ts: datetime, user: dict, **props) -> dict:
         "product_id": user["product_id"],
         "channel": user["channel"],
         "plan": user["plan"],
-        "props": props,
+        # country 等用户级属性必须进 props，否则 DWD 提取不到会整列 NULL。
+        # 这一条是踩过坑才加的：210 万事件里 0 个有 country。
+        "props": {"country": user.get("country"), **props},
     }
 
 
