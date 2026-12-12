@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import psycopg
@@ -20,6 +21,33 @@ from ai.compiler import compile_sql
 from ai.guard import enforce_limit, guard, guard_question
 
 METRICS_PATH = Path(__file__).parent.parent / "metrics" / "metrics.yaml"
+ENV_PATH = Path(__file__).parent.parent / ".env"
+
+
+def load_env() -> None:
+    """读项目根的 .env，不改动已存在的环境变量。
+
+    不用 python-dotenv，是因为这一层要能在「只装了 psycopg 的新环境」里跑起来。
+    """
+    if not ENV_PATH.exists():
+        return
+    for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def clean_sql(text: str) -> str:
+    """模型爱加解释、加 markdown、加分号，这里统一削干净。"""
+    t = (text or "").strip()
+    t = re.sub(r"^```(?:sql|postgresql)?", "", t, flags=re.I).strip()
+    t = t.rstrip("`").strip()
+    m = re.search(r"(?is)\b(select|with)\b", t)
+    if m:
+        t = t[m.start():]
+    return t.rstrip().rstrip(";").strip()
 
 SCHEMA_HINT = """
 可用表与字段（只允许查询这些表）：
@@ -85,25 +113,35 @@ def build_prompt(question: str, hits: list[dict]) -> str:
 
 
 def generate_llm(question: str) -> tuple[str, list[dict]]:
-    """调用大模型生成 SQL。需要 LLM_API_KEY，否则抛错由上层降级。"""
-    from openai import OpenAI
+    """调用大模型生成 SQL。需要 LLM_API_KEY，否则抛错由上层降级。
 
-    if not os.getenv("LLM_API_KEY"):
-        raise RuntimeError("未配置 LLM_API_KEY，无法使用 llm 引擎")
+    只要服务端兼容 OpenAI 协议，换 base_url + model 就能换供应商：
+      火山方舟  https://ark.cn-beijing.volces.com/api/v3   doubao-...
+      深度求索  https://api.deepseek.com                   deepseek-chat
+      通义      https://dashscope.aliyuncs.com/compatible-mode/v1  qwen-plus
+    """
+    load_env()
+    api_key = os.getenv("LLM_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "未配置 LLM_API_KEY。把 key 写进项目根的 .env：LLM_API_KEY=... "
+            "（可同时设 LLM_BASE_URL 与 LLM_MODEL）")
+
+    from openai import OpenAI
 
     hits = recall(question, load_metrics())
     client = OpenAI(
         base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),
-        api_key=os.getenv("LLM_API_KEY", ""),
+        api_key=api_key,
+        timeout=float(os.getenv("LLM_TIMEOUT", "30")),
+        max_retries=int(os.getenv("LLM_RETRIES", "1")),
     )
     resp = client.chat.completions.create(
         model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
         messages=[{"role": "user", "content": build_prompt(question, hits)}],
         temperature=0,
     )
-    sql = (resp.choices[0].message.content or "").strip()
-    sql = sql.removeprefix("```sql").removeprefix("```").removesuffix("```").strip()
-    return sql, hits
+    return clean_sql(resp.choices[0].message.content or ""), hits
 
 
 def _execute(sql: str) -> dict:

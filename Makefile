@@ -1,6 +1,8 @@
 # macOS 自带 GNU Make 3.81 不支持 .RECIPEPREFIX，这里用标准 tab 缩进
 USERS ?= 5000
-PY ?= python3
+# 自动挑 venv：本机 .venv 优先，其次 .venv-local，最后系统 python3。
+# 这样 make 不会因为忘了 activate 而跑到系统 Python 上。
+PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,$(if $(wildcard .venv-local/bin/python),.venv-local/bin/python,python3))
 
 .PHONY: help up down psql install db-init seed dwd dws ads check eval stream stream-demo lineage audit stream-up stream-sql
 
@@ -57,11 +59,10 @@ eval:
 	$(PY) -m eval.run_eval
 
 eval-blind:
-	$(PY) -c "import json,sys; sys.path.insert(0,'.'); \
-	from ai.nl2sql import ask; from eval.run_eval import judge; \
-	items=[json.loads(l) for l in open('eval/eval_set_blind.jsonl') if l.strip()]; \
-	p=sum(judge(it, ask(it['q'], engine='rule'))[0] for it in items); \
-	print(f'blind: {p}/{len(items)} = {p/len(items):.0%}')"
+	$(PY) -m eval.run_blind
+
+eval-llm:
+	$(PY) -m eval.run_blind --engine llm --verbose
 
 ask:
 	$(PY) -m ai.nl2sql "$(Q)"

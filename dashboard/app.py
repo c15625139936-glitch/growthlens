@@ -121,7 +121,7 @@ with tab1:
     table["转化率"] = (table.pop("trial_to_paid").astype("float64") * 100).round(2)
     st.dataframe(
         table,
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         column_config={
             "channel": "渠道",
@@ -199,7 +199,7 @@ with tab3:
     st.markdown("**优先触达名单**：按客单价排序，scale 客户排最前。")
     st.dataframe(
         risk_list,
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         column_config={
             "account_id": "账号",
@@ -234,7 +234,7 @@ with tab4:
     cols = st.columns(3)
     picked = None
     for i, ex in enumerate(examples):
-        if cols[i % 3].button(ex, key=f"ex{i}", use_container_width=True):
+        if cols[i % 3].button(ex, key=f"ex{i}", width="stretch"):
             picked = ex
 
     question = st.text_input(
@@ -249,7 +249,7 @@ with tab4:
         if res.get("ok"):
             st.success(f"命中指标：{res.get('metric') or '—'}　引擎：{res.get('engine')}")
             df_ans = pd.DataFrame(res["rows"], columns=res["columns"])
-            st.dataframe(df_ans, use_container_width=True, hide_index=True)
+            st.dataframe(df_ans, width="stretch", hide_index=True)
             with st.expander("查看生成的 SQL"):
                 st.code(res["sql"], language="sql")
         else:
@@ -266,7 +266,7 @@ with tab4:
                 {"评测集": "盲测 15 条（从未见过、未回头改）", "通过": "6/15", "准确率": "40%", "说明": "真实泛化水平"},
             ]
         ),
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )
     st.caption(
