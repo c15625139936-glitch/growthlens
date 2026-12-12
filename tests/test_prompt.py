@@ -77,6 +77,22 @@ class TestResultGate(unittest.TestCase):
         from ai.nl2sql import result_suspicious
         self.assertIsNotNone(result_suspicious([], ["channel", "rate"]))
 
+    def test_all_zero_rate_detected(self):
+        """比率全 0 是 AI 写 SQL 的高频坑（整数除法），必须报出来。"""
+        from ai.nl2sql import result_suspicious
+        rows = [["ads", 0.0], ["organic", 0.0]]
+        self.assertIsNotNone(result_suspicious(rows, ["channel", "trial_to_paid_rate"]))
+
+    def test_all_zero_count_is_fine(self):
+        """计数列全 0 可能真是没数据，不能误报。"""
+        from ai.nl2sql import result_suspicious
+        self.assertIsNone(result_suspicious([["ads", 0]], ["channel", "paid_users"]))
+
+    def test_prompt_warns_integer_division(self):
+        from ai.nl2sql import SYSTEM_PROMPT
+        self.assertIn("整数除法", SYSTEM_PROMPT)
+        self.assertIn("numeric", SYSTEM_PROMPT)
+
     def test_normal_result_passes(self):
         from ai.nl2sql import result_suspicious
         rows = [["ads", 0.9], ["organic", 2.3]]

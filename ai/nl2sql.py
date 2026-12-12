@@ -126,6 +126,10 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
 6. 结果列名用英文小写下划线。
 7. 方言是 PostgreSQL，没有 DATEDIFF / IFNULL / DATEADD 这些 MySQL 函数；
    日期差用 (a::date - b::date)，空值兜底用 COALESCE。
+9. 计算比率必须显式转小数，否则会得到 0：
+   PostgreSQL 里 SUM(...) 返回 bigint，bigint / bigint 是整数除法，会截断成 0。
+   正确写法：100.0 * sum_a / nullif(sum_b, 0)，或 sum_a::numeric / nullif(sum_b, 0)。
+   凡输出列名带 rate / pct / ratio 的，一律做小数转换。
 8. 数据模型使用规则（违反会被判为答错）：
    - 需要按渠道 / 套餐 / 国家 / 产品分析留存或转化，用 dwd.dwd_event_detail 现算；
      ads.ads_cohort_retention 只有注册月维度，没有 channel / plan 列。
@@ -261,9 +265,19 @@ def result_suspicious(rows, columns) -> str | None:
     """
     if not rows:
         return "查询返回 0 行，可能是时间窗或过滤条件写错"
+
+    rate_hints = ("rate", "pct", "ratio", "percent", "占比", "率")
     for i, col in enumerate(columns):
-        if all((r[i] is None) for r in rows):
+        vals = [r[i] for r in rows]
+        if all(v is None for v in vals):
             return f"结果列 {col} 全为 NULL，大概率是事件名或字段写错"
+        nums = [v for v in vals if v is not None]
+        if (nums and any(h in str(col).lower() for h in rate_hints)
+                and all(v == 0 for v in nums)):
+            # 比率全 0 几乎只有两种可能：分母真没数据，或整数除法截断。
+            # 后者是 AI 写 SQL 的高频坑，宁可多问一次模型。
+            return (f"比率列 {col} 全为 0，可能是整数除法截断"
+                    f"（PostgreSQL 的 bigint/bigint 会得 0），需要显式转 numeric")
     return None
 
 
