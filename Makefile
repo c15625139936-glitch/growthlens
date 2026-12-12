@@ -4,7 +4,7 @@ USERS ?= 5000
 # 这样 make 不会因为忘了 activate 而跑到系统 Python 上。
 PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,$(if $(wildcard .venv-local/bin/python),.venv-local/bin/python,python3))
 
-.PHONY: ads all ask ask-llm audit audit-suggestions baseline check dashboard db-init down dwd dws eval eval-blind eval-holdout eval-llm help install lineage psql seed stream stream-demo stream-sql stream-up up verify
+.PHONY: ads all ask ask-llm audit audit-suggestions baseline check dashboard db-init down dwd dws eval eval-blind eval-holdout eval-llm help install lineage pricing psql seed stream stream-demo stream-sql stream-up up verify
 
 help:
 	@echo "make up        起 Postgres / MinIO / Metabase"
@@ -18,6 +18,7 @@ help:
 	@echo "make dashboard 启动看板 http://localhost:8501"
 	@echo "make baseline  导出 docs/baseline.md 指标快照"
 	@echo "make audit-suggestions  推荐问句编译体检"
+	@echo "make pricing   定价压力测试（CAC / 毛利 / LTV）"
 	@echo "make eval      跑 30 条评测集"
 	@echo "make stream    实时链路：回放事件并和离线结果对账"
 	@echo "make stream-demo  迟到事件演示（水位线 vs allowed lateness）"
@@ -67,6 +68,9 @@ audit-suggestions:
 
 dashboard:
 	$(PY) -m streamlit run dashboard/app.py
+
+pricing:
+	$(PY) -m pricing.model
 
 eval:
 	$(PY) -m eval.run_eval
