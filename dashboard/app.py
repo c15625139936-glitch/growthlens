@@ -3,11 +3,12 @@
 启动：
     ./.venv/bin/python -m streamlit run dashboard/app.py
 
-为什么不用 Metabase：镜像 650MB，国内拉取经常失败；
-这个看板秒起，第 6 周卖给客户时换成 Next.js 或腾讯云 BI 即可。
+图表全部用 Altair 手写 spec：st.bar_chart 在部分版本会把单列数据渲染成
+横向条并缩放数值（0.88 显示成 8800），轴语义不可控，不用于交付级看板。
 """
 import os
 
+import altair as alt
 import pandas as pd
 import psycopg
 import streamlit as st
@@ -15,6 +16,8 @@ import streamlit as st
 DSN = os.getenv("DATABASE_URL", "postgresql://postgres:gl@localhost:5432/growthlens")
 
 st.set_page_config(page_title="GrowthLens 增长透镜", layout="wide")
+
+BLUE = "#2563eb"
 
 
 @st.cache_data(ttl=60)
@@ -35,7 +38,7 @@ overall = q("""
 """).iloc[0]
 
 health = q("""
-    select health_band, count(*) cnt, round(avg(health_score)) avg_score
+    select health_band as band, count(*) cnt
     from ads.ads_account_health
     where is_paid
     group by health_band
@@ -70,12 +73,24 @@ tab1, tab2, tab3 = st.tabs(["渠道漏斗", "同期群留存", "客户健康"])
 # ---------- 渠道漏斗 ----------
 with tab1:
     st.subheader("各渠道试用转付费率")
-    plot = (
-        funnel.set_index("channel")[["trial_to_paid"]]
-        .mul(100)
-        .rename(columns={"trial_to_paid": "转化率 %"})
+
+    df = funnel[["channel", "trial_to_paid"]].copy()
+    df["rate"] = (df.pop("trial_to_paid") * 100).round(2)
+
+    chart = (
+        alt.Chart(df)
+        .mark_bar(color=BLUE, cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+        .encode(
+            x=alt.X("channel:N", sort="-y", title="渠道",
+                    axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("rate:Q", title="试用转付费 %",
+                    axis=alt.Axis(format=".1f", gridDash=[3, 3])),
+            tooltip=[alt.Tooltip("channel:N", title="渠道"),
+                     alt.Tooltip("rate:Q", title="转化率 %", format=".2f")],
+        )
+        .properties(width="container", height=300)
     )
-    st.bar_chart(plot, height=340, y_label="转化率 %", x_label="渠道")
+    st.altair_chart(chart)
     st.caption("这是北极星拆解指标：看到钱从哪条渠道进来最有效率。")
 
     table = funnel[
@@ -108,7 +123,31 @@ with tab2:
     pivot = cohort.pivot_table(
         index="cohort_month", columns="month_no", values="retention"
     )
-    st.line_chart(pivot.tail(6).T, height=380, y_label="留存率")
+    recent = pivot.tail(6)
+    long = (
+        recent.T.reset_index()
+        .melt(id_vars="month_no", var_name="cohort", value_name="retention")
+    )
+    long["cohort"] = long["cohort"].astype(str).str.slice(0, 7)
+    long["month_no"] = long["month_no"].astype(int)
+
+    line = (
+        alt.Chart(long)
+        .mark_line(point=alt.OverlayMarkDef(size=45), strokeWidth=2)
+        .encode(
+            x=alt.X("month_no:O", title="注册后第几个月",
+                    axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("retention:Q", title="留存率",
+                    axis=alt.Axis(format=".0%", gridDash=[3, 3])),
+            color=alt.Color("cohort:N", title="注册月",
+                            scale=alt.Scale(scheme="blues")),
+            tooltip=[alt.Tooltip("cohort:N", title="注册月"),
+                     alt.Tooltip("month_no:O", title="第 N 月"),
+                     alt.Tooltip("retention:Q", title="留存", format=".1%")],
+        )
+        .properties(width="container", height=360)
+    )
+    st.altair_chart(line)
     st.caption(
         "横轴是注册后第几个月，每条线是一个注册月（只画最近 6 个月）。"
         "线应逐月递减；越靠后的线整体越高，说明产品在变好。"
@@ -117,8 +156,22 @@ with tab2:
 # ---------- 客户健康 ----------
 with tab3:
     st.subheader("付费客户健康分布")
-    hp = health.set_index("health_band")[["cnt"]].rename(columns={"cnt": "账号数"})
-    st.bar_chart(hp, height=300, y_label="账号数", x_label="健康分段")
+    order = ["healthy", "watch", "risk", "churned"]
+    health["band"] = pd.Categorical(health["band"], categories=order, ordered=True)
+    health = health.sort_values("band")
+
+    bar = (
+        alt.Chart(health)
+        .mark_bar(color=BLUE, cornerRadiusTopRight=3, cornerRadiusBottomRight=3)
+        .encode(
+            y=alt.Y("band:N", title="健康分段", sort=order),
+            x=alt.X("cnt:Q", title="账号数"),
+            tooltip=[alt.Tooltip("band:N", title="分段"),
+                     alt.Tooltip("cnt:Q", title="账号数", format=",")],
+        )
+        .properties(width="container", height=220)
+    )
+    st.altair_chart(bar)
     st.caption("risk 与 watch 段就是运营每天要看的两张名单。")
 
     st.markdown("**优先触达名单**：按客单价排序，scale 客户排最前。")
