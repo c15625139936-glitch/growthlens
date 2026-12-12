@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
 
 from ai.nl2sql import ask  # noqa: E402
 from dashboard.suggestions import SUGGESTIONS  # noqa: E402
+from seed.config import PLAN_PRICE  # noqa: E402
 
 DSN = os.getenv("DATABASE_URL", "postgresql://postgres:gl@localhost:5432/growthlens")
 
@@ -67,17 +68,25 @@ health = q("""
     order by cnt desc
 """)
 
-risk_list = q("""
+# 可挽回分 = 客单价 × 还能联系上的概率。
+# 排序第一关键字为什么不是套餐：套餐优先会让「沉默 29 天的 scale」压过
+# 「今天还在用的 growth」，而前者一个月费 3,999 的客户只剩 133 元的期望值。
+# 价格取自 seed.config，不在这里重复硬编码。
+_PRICE_CASE = " ".join(f"when '{p}' then {v}" for p, v in PLAN_PRICE.items())
+
+risk_list = q(f"""
     select account_id, plan, health_score, days_silent, active_days_7d,
-           feature_cnt_30d, last_active::date as last_active
+           feature_cnt_30d, last_active::date as last_active,
+           round(
+             (case plan {_PRICE_CASE} else 0 end)
+             * (1 - least(days_silent, 30)::numeric / 30),
+             0
+           ) as winnable
     from ads.ads_account_health
     where is_paid
       and health_band in ('risk', 'watch')
       and coalesce(is_silent, false) = false
-    order by case plan when 'scale' then 0 when 'growth' then 1
-                       when 'starter' then 2 else 3 end,
-             health_score asc,
-             days_silent asc
+    order by winnable desc, health_score asc, days_silent asc
     limit 20
 """)
 
@@ -206,8 +215,9 @@ with tab3:
     st.caption("risk 与 watch 段就是运营每天要看的两张名单。")
 
     st.markdown(
-        f"**可挽回名单**：近 30 天内仍有行为、健康分最低的 20 个付费客户，按客单价排序。"
-        f"另有 {silent_paid:,} 个付费账号沉默超过 30 天，已单独标记，不占名单名额。"
+        f"**可挽回名单**：近 30 天内仍有行为的付费客户，按「客单价 × 还能联系上的概率」排序。"
+        f"今天还在用的 scale 值 3,999，沉默 29 天的只剩 133，所以前者排前面。"
+        f"另有 {silent_paid:,} 个付费账号沉默超过 30 天，已单独标记，不占名额。"
     )
     if risk_list.empty:
         st.info("当前没有可挽回客户：所有 risk 与 watch 账号都已沉默超过 30 天。")
@@ -219,6 +229,7 @@ with tab3:
             column_config={
                 "account_id": "账号",
                 "plan": "套餐",
+                "winnable": st.column_config.NumberColumn("可挽回分", format="%d"),
                 "health_score": st.column_config.NumberColumn("健康分", format="%d"),
                 "days_silent": st.column_config.NumberColumn("距今天数", format="%d"),
                 "active_days_7d": "近7天活跃",
@@ -227,8 +238,8 @@ with tab3:
             },
         )
         st.info(
-            "动作建议：先打电话给 risk 段里的 scale 客户，客单最高、挽回收益最大；"
-            "名单里「距今天数」越小的越值得优先打；watch 段用邮件批量推送新功能。"
+            "动作建议：从头往下打就是优先级。scale 且最近还在用的先打，"
+            "客单最高、损失最疼；近 7 天活跃为 0 的走邮件而非电话，别浪费人力。"
         )
 
 # ---------- 智能问答 ----------

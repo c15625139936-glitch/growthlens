@@ -34,7 +34,7 @@ class TestAccountHealthSql(unittest.TestCase):
         self.assertNotIn("when days_silent", band_case)
 
     def _risk_sql(self) -> str:
-        return self.app.split('risk_list = q("""')[1].split('"""')[0]
+        return self.app.split('risk_list = q(f"""')[1].split('"""')[0]
 
     def test_risk_list_filters_silent_accounts(self):
         """名单查询必须带沉默过滤，不能只改排序。"""
@@ -44,9 +44,27 @@ class TestAccountHealthSql(unittest.TestCase):
         self.assertIn("health_band in ('risk', 'watch')", sql)
 
     def test_risk_list_order(self):
-        order = self._risk_sql().split("order by")[1]
-        self.assertLess(order.index("case plan"), order.index("health_score"))
-        self.assertLess(order.index("health_score"), order.index("days_silent"))
+        """排序必须由可挽回分主导，不能再是「套餐优先、分数越低越前」。
+
+        踩过的坑：按套餐排序时，20 个名额全被沉默一年的 scale 占满，
+        每天在用的 growth 客户排到名单外。
+        """
+        sql = self._risk_sql()
+        order = sql.split("order by")[1]
+        self.assertIn("winnable desc", order)
+        self.assertLess(order.index("winnable"), order.index("health_score"))
+        self.assertNotIn("case plan when 'scale' then 0", order)
+
+    def test_winnable_score_uses_plan_price(self):
+        """可挽回分必须是「客单价 × 还能联系上的概率」，价格取自配置。"""
+        sql = self._risk_sql()
+        self.assertIn("(1 - least(days_silent, 30)::numeric / 30)", sql)
+        self.assertIn("_PRICE_CASE", sql)
+
+    def test_plan_price_single_source(self):
+        """价格只允许从 seed.config 取，不许在看板里再抄一份。"""
+        self.assertIn("from seed.config import PLAN_PRICE", self.app)
+        self.assertNotIn("3999", self._risk_sql())
 
 
 if __name__ == "__main__":
