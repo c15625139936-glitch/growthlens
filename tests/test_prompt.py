@@ -129,6 +129,36 @@ class TestResultGate(unittest.TestCase):
         self.assertIsNone(result_suspicious(rows, ["channel", "rate"]))
 
 
+class TestMetricFormulaMatchesSchema(unittest.TestCase):
+    """指标口径必须指向真实存在的物理列。
+
+    踩过的坑：payback_months 的 formula 写成 cac/(arppu*gross_margin)，
+    但 ads_channel_roi 里没有 gross_margin 列、却有算好的 payback_months。
+    模型严格照公式抄，SQL 直接报 column does not exist。
+    语义层的价值是口径唯一，口径和物理表对不上就是在骗模型。
+    """
+
+    def _metric(self, name):
+        import yaml
+        from pathlib import Path
+        ms = yaml.safe_load(Path("metrics/metrics.yaml").read_text(encoding="utf-8"))
+        return next(m for m in ms if m["name"] == name)
+
+    def test_payback_uses_precomputed_column(self):
+        f = self._metric("payback_months")["formula"]
+        self.assertIn("payback_months", f)
+        self.assertNotIn("gross_margin", f)
+
+    def test_ltv_cac_uses_real_column_name(self):
+        f = self._metric("ltv_cac_ratio")["formula"]
+        self.assertIn("ltv_cac", f)
+
+    def test_seat_lift_compares_bucket_not_join(self):
+        f = self._metric("seat_expansion_churn_lift")["formula"]
+        self.assertIn("invite_bucket", f)
+        self.assertNotIn("churn_rate_pct_invite", f)
+
+
 class TestTableRouting(unittest.TestCase):
     """口语问题也必须能把 ADS 表带进 schema。
 

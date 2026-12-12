@@ -18,6 +18,7 @@ from ai.nl2sql import ask
 from eval.run_eval import judge
 
 BLIND = Path(__file__).with_name("eval_set_blind.jsonl")
+HOLDOUT = Path(__file__).with_name("eval_set_holdout.jsonl")
 
 
 def main() -> None:
@@ -25,9 +26,12 @@ def main() -> None:
     ap.add_argument("--engine", default="rule", choices=["rule", "llm", "auto"])
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--dry", action="store_true", help="只生成 SQL 不执行（无数据库时用）")
+    ap.add_argument("--set", default="blind", choices=["blind", "holdout"],
+                    help="blind=盲测 15 条；holdout=留出 20 条（未参与任何调优）")
     args = ap.parse_args()
 
-    items = [json.loads(l) for l in BLIND.read_text(encoding="utf-8").splitlines() if l.strip()]
+    src = HOLDOUT if args.set == "holdout" else BLIND
+    items = [json.loads(l) for l in src.read_text(encoding="utf-8").splitlines() if l.strip()]
     passed = 0
 
     for it in items:
@@ -44,12 +48,13 @@ def main() -> None:
     total = len(items)
     print("-" * 74)
     mode = "dry" if args.dry else "exec"
-    print(f"engine={args.engine} mode={mode}  blind: {passed}/{total} = {passed / total:.1%}")
+    tag = args.set
+    print(f"engine={args.engine} mode={mode}  {tag}: {passed}/{total} = {passed / total:.1%}")
 
     out = Path("runs")
     out.mkdir(exist_ok=True)
-    (out / f"blind_report_{args.engine}.json").write_text(
-        json.dumps({"engine": args.engine, "passed": passed, "total": total,
+    (out / f"{args.set}_report_{args.engine}.json").write_text(
+        json.dumps({"set": args.set, "engine": args.engine, "passed": passed, "total": total,
                     "accuracy": passed / total}, ensure_ascii=False, indent=2),
         encoding="utf-8")
 

@@ -116,7 +116,7 @@
 - name: cac
   label: 获客成本
   synonyms: [CAC, 获客单价, 单个付费客户成本, 烧钱, 最烧钱, 花钱最多, 花费最多, 投放成本, 花出去的钱]
-  formula: channel_spend / paid_users
+  formula: 直接取 ads.ads_channel_roi.cac 列（已按渠道算好，不要重算）
   tables: [ads.ads_channel_roi]
   dimensions: [channel, month]
   grain: channel
@@ -126,7 +126,7 @@
 - name: ltv
   label: 客户生命周期价值
   synonyms: [LTV, 生命周期价值, 客户价值]
-  formula: arppu * gross_margin / monthly_churn
+  formula: 直接取 ads.ads_channel_roi.ltv 列（已含毛利率与流失假设，不要重算）
   tables: [ads.ads_channel_roi]
   dimensions: [channel, plan]
   grain: channel
@@ -136,7 +136,7 @@
 - name: ltv_cac_ratio
   label: LTV/CAC 比值
   synonyms: [LTV比CAC, 投放效率, 单位经济模型, 值不值, 划不划算, 划算吗]
-  formula: ltv / cac
+  formula: 直接取 ads.ads_channel_roi.ltv_cac 列
   tables: [ads.ads_channel_roi]
   dimensions: [channel]
   grain: channel
@@ -146,7 +146,7 @@
 - name: payback_months
   label: 回收期
   synonyms: [回本周期, 回收周期, payback, 多久能收回, 收回来, 多久回本, 投入多久回来, 打平]
-  formula: cac / (arppu * gross_margin)
+  formula: 直接取 ads.ads_channel_roi.payback_months 列（单位月，已经算好，不要重算）
   tables: [ads.ads_channel_roi]
   dimensions: [channel]
   grain: channel
@@ -156,7 +156,7 @@
 - name: channel_roi_pct
   label: 渠道投入产出比
   synonyms: [ROI, 投产比, 渠道回报]
-  formula: net_revenue / spend * 100
+  formula: 直接取 ads.ads_channel_roi.roi_pct 列（已是百分数）
   tables: [ads.ads_channel_roi]
   dimensions: [channel]
   grain: channel
@@ -283,7 +283,7 @@
 - name: seat_expansion_churn_lift
   label: 席位扩张留存增益
   synonyms: [邀请留存差, 扩张效果, 拉人, 拉进来, 拉队友, 邀请队友, 带人进来, 同行, 同事]
-  formula: churn(invite=0) - churn(invite>0)
+  formula: 直接取 ads.ads_seat_expansion 的 invite_bucket 与 churn_rate_pct，用 invite_bucket='0' 行减非 0 行（同表两行对比，不要 JOIN 事件表）
   tables: [ads.ads_seat_expansion]
   dimensions: [plan]
   grain: account
