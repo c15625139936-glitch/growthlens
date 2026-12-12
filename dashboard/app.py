@@ -74,7 +74,9 @@ health = q("""
 # 价格取自 seed.config，不在这里重复硬编码。
 _PRICE_CASE = " ".join(f"when '{p}' then {v}" for p, v in PLAN_PRICE.items())
 
-risk_list = q(f"""
+# 不带 limit：名额要在筛选之后才切，否则切到 growth 会拿到空表。
+# risk + watch 且未沉默的付费客户只有几千行，全量拉回来不构成负担。
+winnable_all = q(f"""
     select account_id, plan, health_score, days_silent, active_days_7d,
            feature_cnt_30d, last_active::date as last_active,
            round(
@@ -87,7 +89,6 @@ risk_list = q(f"""
       and health_band in ('risk', 'watch')
       and coalesce(is_silent, false) = false
     order by winnable desc, health_score asc, days_silent asc
-    limit 20
 """)
 
 silent_paid = int(q("""
@@ -215,12 +216,30 @@ with tab3:
     st.caption("risk 与 watch 段就是运营每天要看的两张名单。")
 
     st.markdown(
-        f"**可挽回名单**：近 30 天内仍有行为的付费客户，按「客单价 × 还能联系上的概率」排序。"
-        f"今天还在用的 scale 值 3,999，沉默 29 天的只剩 133，所以前者排前面。"
+        f"**可挽回名单**：近 30 天内仍有行为的付费客户，共 {len(winnable_all):,} 个，"
+        f"按「客单价 × 还能联系上的概率」排序。今天还在用的 scale 值 3,999，沉默 29 天的只剩 133。"
         f"另有 {silent_paid:,} 个付费账号沉默超过 30 天，已单独标记，不占名额。"
     )
+
+    # scale 只有 400 多个客户，但单价是 growth 的三倍，按价值排会占满前 20。
+    # 这不是 bug，是 ARR 优先的正常结果；但不能让运营想看增长档时无从下手。
+    plan_options = ["全部"] + [
+        p for p in ("scale", "growth", "starter")
+        if p in set(winnable_all["plan"].astype(str))
+    ]
+    picked = st.selectbox(
+        "套餐筛选",
+        plan_options,
+        index=0,
+        help="默认按价值排序，scale 会占满前 20；切到某一档只看该档的名单",
+    )
+    risk_list = (
+        winnable_all if picked == "全部"
+        else winnable_all[winnable_all["plan"] == picked]
+    ).head(20)
+
     if risk_list.empty:
-        st.info("当前没有可挽回客户：所有 risk 与 watch 账号都已沉默超过 30 天。")
+        st.info("当前没有可挽回客户：该套餐下的 risk 与 watch 账号都已沉默超过 30 天。")
     else:
         st.dataframe(
             risk_list,

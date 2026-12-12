@@ -34,7 +34,8 @@ class TestAccountHealthSql(unittest.TestCase):
         self.assertNotIn("when days_silent", band_case)
 
     def _risk_sql(self) -> str:
-        return self.app.split('risk_list = q(f"""')[1].split('"""')[0]
+        """取可挽回名单的 SQL（查询变量已从 risk_list 改名为 winnable_all）。"""
+        return self.app.split('winnable_all = q(f"""')[1].split('"""')[0]
 
     def test_risk_list_filters_silent_accounts(self):
         """名单查询必须带沉默过滤，不能只改排序。"""
@@ -65,6 +66,15 @@ class TestAccountHealthSql(unittest.TestCase):
         """价格只允许从 seed.config 取，不许在看板里再抄一份。"""
         self.assertIn("from seed.config import PLAN_PRICE", self.app)
         self.assertNotIn("3999", self._risk_sql())
+
+    def test_limit_applied_after_plan_filter(self):
+        """20 条名额必须在筛选之后切。
+
+        SQL 里写死 limit 20 会让「只看 growth」拿到空表——
+        scale 已经占满前 20，筛选后什么都不剩。
+        """
+        self.assertNotIn("limit 20", self._risk_sql().lower())
+        self.assertIn(".head(20)", self.app)
 
 
 if __name__ == "__main__":
