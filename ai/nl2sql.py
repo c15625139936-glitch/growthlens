@@ -172,6 +172,13 @@ def generate_llm(question: str) -> tuple[str, list[dict]]:
         raise RuntimeError(
             "未配置 LLM_API_KEY。把 key 写进项目根的 .env：LLM_API_KEY=... "
             "（可同时设 LLM_BASE_URL 与 LLM_MODEL）")
+    if not api_key.isascii():
+        # 常见踩坑：.env 里还留着「你的key」这种中文占位符。
+        # 中文字节会被塞进 Authorization 头，httpx 报 'ascii' codec can't encode，
+        # 报错完全看不出根因，所以在这里先拦下来说人话。
+        raise RuntimeError(
+            "LLM_API_KEY 里有非 ASCII 字符，多半是占位符没替换。"
+            "请填 sk- 开头的真实 key，例如 LLM_API_KEY=sk-xxxxxxxx")
 
     from openai import OpenAI
 
