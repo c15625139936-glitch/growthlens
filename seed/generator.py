@@ -127,9 +127,17 @@ def build_user(idx: int, t_min: datetime, t_max: datetime) -> list[dict]:
                 events.append(_ev("quota_hit", t_cursor + timedelta(
                     hours=random.randint(0, 100)), user, quota_pct=qt / 100))
 
-    if random.random() < C.FEEDBACK_RATE:
-        events.append(_ev("feedback_submit", t_pay + timedelta(days=random.randint(7, 60)),
-                          user, sentiment=random.choice(
+    # 邀请同事：B2B 场景里最典型的扩张信号，第 2 周做「席位扩张」分析会用到
+    if random.random() < 0.15:
+        inv_ts = t_pay + timedelta(days=random.randint(1, 30))
+        if inv_ts <= t_max:
+            events.append(_ev("invite_sent", inv_ts, user,
+                              invitee_role=random.choice(["editor", "viewer"])))
+
+    fb_ts = t_pay + timedelta(days=random.randint(7, 60))
+    if fb_ts <= t_max and random.random() < C.FEEDBACK_RATE:
+        events.append(_ev("feedback_submit", fb_ts, user,
+                          sentiment=random.choice(
                               ["positive", "neutral", "negative"]),
                           text="导出速度有点慢" if random.random() < 0.5 else "整体好用"))
     return events
@@ -141,5 +149,9 @@ def build_all(users: int) -> list[dict]:
     out: list[dict] = []
     for i in range(users):
         out.extend(build_user(i, t_min, t_max))
+    # 统一裁掉窗口外的事件：单条生成时的 +小时/+天 偏移可能越过 END_DATE，
+    # 留着会触发 q_ts_not_future 这类及时性规则
+    cutoff = t_max.isoformat()
+    out = [e for e in out if e["ts"] <= cutoff]
     out.sort(key=lambda e: e["ts"])
     return out

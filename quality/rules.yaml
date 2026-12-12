@@ -36,10 +36,11 @@ rules:
   - id: q_event_name_enum
     type: validity
     table: dwd.dwd_event_detail
-    sql: SELECT COUNT(DISTINCT event_name) FROM dwd.dwd_event_detail
-    expect: 12
+    sql: SELECT COUNT(*) FROM dwd.dwd_event_detail WHERE event_name NOT IN ('signup','trial_start','activation','feature_use','quota_hit','checkout_start','purchase','refund','cancel','page_view','invite_sent','feedback_submit')
+    expect: 0
     severity: warn
     owner: data
+    note: 检测非法事件名，不用「种类数」判断——后者在新增/下线事件时会误报
 
   - id: q_signup_before_pay
     type: consistency
