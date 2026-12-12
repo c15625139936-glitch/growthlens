@@ -69,8 +69,12 @@ audit-suggestions:
 dashboard:
 	$(PY) -m streamlit run dashboard/app.py
 
+# 假设可覆盖：make pricing CHURN=0.04 CLIENTS=60
+# 不传就用 pricing/model.py 里的默认值，避免 Makefile 和模型各存一份默认。
+PRICING_ARGS = $(if $(CHURN),--churn $(CHURN),) $(if $(CLIENTS),--support-clients $(CLIENTS),)
+
 pricing:
-	$(PY) -m pricing.model
+	$(PY) -m pricing.model $(PRICING_ARGS)
 
 eval:
 	$(PY) -m eval.run_eval
