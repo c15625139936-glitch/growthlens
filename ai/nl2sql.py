@@ -1,7 +1,11 @@
-"""NL2SQL：三段式。召回指标 → 生成 SQL → 执行前校验。
+"""NL2SQL：双引擎。
 
-关键设计：模型只看指标语义层和表结构，不看真实数据；
-生成的 SQL 必须过 guard，否则拒答。
+engine = "rule"（默认）：规则编译器，确定性、零成本、无外部依赖。
+engine = "llm"：调用大模型，处理规则覆盖不到的长尾问题。
+engine = "auto"：先规则，编译不出再降级到 LLM。
+
+三段式不变：识别问题该不该答 → 生成 SQL → 执行前校验。
+关键设计：模型只看指标语义层和表结构，不看真实数据；生成的 SQL 必须过 guard。
 """
 from __future__ import annotations
 
@@ -12,7 +16,8 @@ from pathlib import Path
 import psycopg
 import yaml
 
-from ai.guard import enforce_limit, guard
+from ai.compiler import compile_sql
+from ai.guard import enforce_limit, guard, guard_question
 
 METRICS_PATH = Path(__file__).parent.parent / "metrics" / "metrics.yaml"
 
@@ -29,6 +34,8 @@ SCHEMA_HINT = """
 - ads.ads_cohort_retention(cohort_month, month_no, users, cohort_size, retention)
 - ads.ads_account_health(account_id, plan, channel, last_active, active_days_7d,
   feature_cnt_30d, max_quota_pct, quota_hit_cnt, health_score, health_band)
+- ads.ads_channel_roi(channel, ..., cac, ltv, roi_pct, payback_months)
+- ads.ads_seat_expansion(invite_bucket, accounts, churn_rate, avg_health)
 """
 
 SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 PostgreSQL 只读查询。
@@ -38,7 +45,9 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
 2. 只能使用允许清单中的表。
 3. 指标口径必须严格使用下方「指标定义」中的公式，不得自行发明。
 4. 时间字段 ts 为 timestamptz；按月统计用 date_trunc('month', ts)。
-5. 结果列名用英文小写下划线。
+5. 判断「上个月」「这个月」时，请以 (select max(ts) from dwd.dwd_event_detail) 为基准，
+   不要用 now()——数据是历史快照，用 now() 会永远查出 0 行。
+6. 结果列名用英文小写下划线。
 只输出 SQL，不要解释，不要 markdown 代码块。"""
 
 
@@ -55,8 +64,8 @@ def recall(question: str, metrics: list[dict], k: int = 5) -> list[dict]:
     q = question.lower()
     scored = []
     for m in metrics:
-        terms = [m["name"], m["label"], *m.get("synonyms", [])]
-        score = sum(1 for t in terms if t.lower() in q)
+        terms = [m["name"], m.get("label", ""), *m.get("synonyms", [])]
+        score = sum(1 for t in terms if t and t.lower() in q)
         if score:
             scored.append((score, m))
     scored.sort(key=lambda x: -x[0])
@@ -75,8 +84,12 @@ def build_prompt(question: str, hits: list[dict]) -> str:
     )
 
 
-def generate(question: str) -> tuple[str, list[dict]]:
+def generate_llm(question: str) -> tuple[str, list[dict]]:
+    """调用大模型生成 SQL。需要 LLM_API_KEY，否则抛错由上层降级。"""
     from openai import OpenAI
+
+    if not os.getenv("LLM_API_KEY"):
+        raise RuntimeError("未配置 LLM_API_KEY，无法使用 llm 引擎")
 
     hits = recall(question, load_metrics())
     client = OpenAI(
@@ -93,24 +106,61 @@ def generate(question: str) -> tuple[str, list[dict]]:
     return sql, hits
 
 
-def ask(question: str) -> dict:
-    sql, hits = generate(question)
-    ok, reason = guard(sql)
-    if not ok:
-        return {"ok": False, "reason": reason, "sql": sql,
-                "metrics": [m["name"] for m in hits]}
-    sql = enforce_limit(sql)
+def _execute(sql: str) -> dict:
     dsn = os.getenv("DATABASE_URL", "postgresql://postgres:gl@localhost:5432/growthlens")
     with psycopg.connect(dsn) as conn:
         cur = conn.execute(sql)
         cols = [d.name for d in cur.description]
         rows = cur.fetchall()
     return {"ok": True, "sql": sql, "columns": cols,
-            "rows": rows, "metrics": [m["name"] for m in hits]}
+            "rows": [[float(v) if hasattr(v, "as_integer_ratio") and not isinstance(v, bool) else v
+                      for v in r] for r in rows]}
+
+
+def ask(question: str, engine: str | None = None) -> dict:
+    engine = engine or os.getenv("NL2SQL_ENGINE", "rule")
+
+    # 第一段：这个问题该不该答
+    ok, reason = guard_question(question)
+    if not ok:
+        return {"ok": False, "reason": reason, "sql": "", "engine": "question-guard"}
+
+    sql, metric = None, ""
+    used = "rule"
+
+    if engine in ("rule", "auto"):
+        sql, metric = compile_sql(question)
+
+    if sql is None and engine in ("llm", "auto"):
+        try:
+            sql, hits = generate_llm(question)
+            metric = ",".join(m["name"] for m in hits[:1])
+            used = "llm"
+        except Exception as exc:  # 没配 key 或网络异常，统一降级
+            return {"ok": False, "reason": f"规则未覆盖且 LLM 不可用：{exc}",
+                    "sql": "", "engine": "fallback"}
+    elif sql is None:
+        return {"ok": False, "reason": "问题超出当前口径范围，建议换一种问法",
+                "sql": "", "engine": "rule"}
+
+    # 第二段：SQL 能不能执行
+    ok, reason = guard(sql)
+    if not ok:
+        return {"ok": False, "reason": reason, "sql": sql,
+                "metric": metric, "engine": used}
+
+    sql = enforce_limit(sql)
+    try:
+        out = _execute(sql)
+    except Exception as exc:
+        return {"ok": False, "reason": f"执行失败：{exc}", "sql": sql,
+                "metric": metric, "engine": used}
+    out.update({"metric": metric, "engine": used})
+    return out
 
 
 if __name__ == "__main__":
     import sys
 
-    q = " ".join(sys.argv[1:]) or "上个月各渠道试用转付费率，从高到低"
+    q = " ".join(sys.argv[1:]) or "各渠道试用转付费率，从高到低"
     print(json.dumps(ask(q), ensure_ascii=False, default=str, indent=2))

@@ -56,6 +56,16 @@ check:
 eval:
 	$(PY) -m eval.run_eval
 
+eval-blind:
+	$(PY) -c "import json,sys; sys.path.insert(0,'.'); \
+	from ai.nl2sql import ask; from eval.run_eval import judge; \
+	items=[json.loads(l) for l in open('eval/eval_set_blind.jsonl') if l.strip()]; \
+	p=sum(judge(it, ask(it['q'], engine='rule'))[0] for it in items); \
+	print(f'blind: {p}/{len(items)} = {p/len(items):.0%}')"
+
+ask:
+	$(PY) -m ai.nl2sql "$(Q)"
+
 stream:
 	$(PY) -m scripts.run_sql sql/stream/001_stream_tables.sql
 	$(PY) -m streams.consumer --reset --verify

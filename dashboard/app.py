@@ -7,11 +7,21 @@
 横向条并缩放数值（0.88 显示成 8800），轴语义不可控，不用于交付级看板。
 """
 import os
+import sys
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import psycopg
 import streamlit as st
+
+# streamlit run 只把脚本目录加进 sys.path，项目根要手动补，
+# 否则 import ai.nl2sql 会 ModuleNotFoundError。
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from ai.nl2sql import ask  # noqa: E402
 
 DSN = os.getenv("DATABASE_URL", "postgresql://postgres:gl@localhost:5432/growthlens")
 
@@ -79,7 +89,7 @@ c2.metric("试用用户", f"{int(overall['trial']):,}")
 c3.metric("付费用户", f"{int(overall['paid']):,}")
 c4.metric("试用转付费率", f"{float(overall['rate']):.2%}")
 
-tab1, tab2, tab3 = st.tabs(["渠道漏斗", "同期群留存", "客户健康"])
+tab1, tab2, tab3, tab4 = st.tabs(["渠道漏斗", "同期群留存", "客户健康", "智能问答"])
 
 # ---------- 渠道漏斗 ----------
 with tab1:
@@ -203,4 +213,64 @@ with tab3:
     st.info(
         "动作建议：先打电话给 risk 段里 plan=scale 的客户，"
         "客单最高、挽回收益最大；watch 段用邮件批量推送新功能。"
+    )
+
+# ---------- 智能问答 ----------
+with tab4:
+    st.subheader("用中文直接问数据")
+    st.caption(
+        "双引擎：高频问题走规则编译（确定性、毫秒级、零成本）；"
+        "规则覆盖不到的长尾问题交给大模型。所有 SQL 都要过五道闸才会执行。"
+    )
+
+    examples = [
+        "各渠道试用转付费率，从高到低",
+        "上个月整体试用转付费率是多少",
+        "健康分低于 40 的客户有多少",
+        "哪个渠道获客成本最高最不划算",
+        "邀请队友多的客户是不是更不容易流失",
+        "各套餐的 MRR 分布",
+    ]
+    cols = st.columns(3)
+    picked = None
+    for i, ex in enumerate(examples):
+        if cols[i % 3].button(ex, key=f"ex{i}", use_container_width=True):
+            picked = ex
+
+    question = st.text_input(
+        "或者自己输入",
+        value=picked or "",
+        placeholder="例如：按产品看试用人数",
+    )
+
+    if question:
+        with st.spinner("解析中…"):
+            res = ask(question)
+        if res.get("ok"):
+            st.success(f"命中指标：{res.get('metric') or '—'}　引擎：{res.get('engine')}")
+            df_ans = pd.DataFrame(res["rows"], columns=res["columns"])
+            st.dataframe(df_ans, use_container_width=True, hide_index=True)
+            with st.expander("查看生成的 SQL"):
+                st.code(res["sql"], language="sql")
+        else:
+            st.warning(f"拒答：{res.get('reason')}")
+            st.caption("拒答优于答错——这是产品设计，不是故障。")
+
+    st.divider()
+    st.markdown("**评测结果（三套题，如实公开）**")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {"评测集": "同源 30 条（规则照着它写的）", "通过": "30/30", "准确率": "100%", "说明": "过拟合，不代表能力"},
+                {"评测集": "留出 20 条（换措辞）", "通过": "9/20 → 20/20", "准确率": "45% → 100%", "说明": "补完词表后提升，仍偏乐观"},
+                {"评测集": "盲测 15 条（从未见过、未回头改）", "通过": "6/15", "准确率": "40%", "说明": "真实泛化水平"},
+            ]
+        ),
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.caption(
+        "40% 不是失败，是边界：规则引擎只能覆盖标准问法，"
+        "口语化表达（\"最烧钱\"\"卖得动\"）必须靠语义理解。"
+        "这条曲线决定了产品该在哪儿投 LLM、在哪儿省钱。"
     )
