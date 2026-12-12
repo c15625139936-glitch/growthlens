@@ -67,6 +67,9 @@ eval-llm:
 ask:
 	$(PY) -m ai.nl2sql "$(Q)"
 
+ask-llm:
+	NL2SQL_ENGINE=llm $(PY) -m ai.nl2sql "$(Q)"
+
 stream:
 	$(PY) -m scripts.run_sql sql/stream/001_stream_tables.sql
 	$(PY) -m streams.consumer --reset --verify

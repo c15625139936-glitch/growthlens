@@ -156,7 +156,10 @@ def _execute(sql: str) -> dict:
 
 
 def ask(question: str, engine: str | None = None) -> dict:
-    engine = engine or os.getenv("NL2SQL_ENGINE", "rule")
+    load_env()  # .env 里的 LLM_* 与 NL2SQL_ENGINE 要在这里就生效
+    engine = (engine or os.getenv("NL2SQL_ENGINE") or "rule").strip().lower()
+    if engine not in ("rule", "llm", "auto"):
+        engine = "rule"
 
     # 第一段：这个问题该不该答
     ok, reason = guard_question(question)
