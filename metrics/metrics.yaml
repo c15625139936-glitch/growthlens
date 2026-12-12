@@ -115,7 +115,7 @@
 # ---------- 获客效率 ----------
 - name: cac
   label: 获客成本
-  synonyms: [CAC, 获客单价, 单个付费客户成本]
+  synonyms: [CAC, 获客单价, 单个付费客户成本, 烧钱, 最烧钱, 花钱最多, 花费最多, 投放成本, 花出去的钱]
   formula: channel_spend / paid_users
   tables: [ads.ads_channel_roi]
   dimensions: [channel, month]
@@ -135,7 +135,7 @@
 
 - name: ltv_cac_ratio
   label: LTV/CAC 比值
-  synonyms: [LTV比CAC, 投放效率, 单位经济模型]
+  synonyms: [LTV比CAC, 投放效率, 单位经济模型, 值不值, 划不划算, 划算吗]
   formula: ltv / cac
   tables: [ads.ads_channel_roi]
   dimensions: [channel]
@@ -145,7 +145,7 @@
 
 - name: payback_months
   label: 回收期
-  synonyms: [回本周期, 回收周期, payback]
+  synonyms: [回本周期, 回收周期, payback, 多久能收回, 收回来, 多久回本, 投入多久回来, 打平]
   formula: cac / (arppu * gross_margin)
   tables: [ads.ads_channel_roi]
   dimensions: [channel]
@@ -270,9 +270,19 @@
   grain: account
   owner: product
 
+- name: health_threshold_curve
+  label: 健康分阈值回测曲线
+  synonyms: [阈值, 预警线, 卡在多少, 多少分合适, 健康分阈值, 分界线, 最优阈值, 拦截线]
+  formula: recall / precision / caught_accounts per threshold (40..90)
+  tables: [ads.ads_health_threshold_curve]
+  dimensions: [threshold, health_band]
+  grain: threshold
+  owner: growth
+  note: 每个阈值一行，告诉你扫到多少客户、漏掉多少、误伤多少；经济最优点在 50 分附近
+
 - name: seat_expansion_churn_lift
   label: 席位扩张留存增益
-  synonyms: [邀请留存差, 扩张效果]
+  synonyms: [邀请留存差, 扩张效果, 拉人, 拉进来, 拉队友, 邀请队友, 带人进来, 同行, 同事]
   formula: churn(invite=0) - churn(invite>0)
   tables: [ads.ads_seat_expansion]
   dimensions: [plan]

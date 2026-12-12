@@ -134,6 +134,32 @@ def dynamic_schema(tables: set[str] | None = None) -> str:
     return _render(grouped)
 
 
+# 关键词 → 必选表。这张表同时生成 prompt 的第 9 条和 schema 选表结果，
+# 保证「告诉模型用哪张表」和「真的把那张表结构给它」永远一致。
+# 踩过的坑：prompt 里写了用 ads_health_threshold_curve，但 schema 按指标召回
+# 反推表，问题用口语（「烧钱」「多久能收回来」）就召回不到，表根本不在 prompt 里，
+# 模型只能退回 dwd 硬算——于是照着自己编。
+TABLE_ROUTES: list[tuple[tuple[str, ...], str, str]] = [
+    (("阈值", "预警线", "卡在多少", "多少分", "分界", "拦截线"),
+     "ads.ads_health_threshold_curve",
+     "问「阈值 / 预警线 / 卡在多少分合适」，用 ads.ads_health_threshold_curve，"
+     "这一张表就是扫不同阈值后的召回率与精确率"),
+    (("成本", "烧钱", "回本", "收回", "回收", "payback", "cac", "roi", "投产",
+      "划算", "值不值", "投放效率"),
+     "ads.ads_channel_roi",
+     "问「获客成本 / 回收期 / 值不值」，用 ads.ads_channel_roi"),
+    (("邀请", "席位", "拉人", "拉队友", "团队规模", "扩张", "同行", "同事"),
+     "ads.ads_seat_expansion",
+     "问「邀请队友 / 席位 / 团队规模对留存的影响」，用 ads.ads_seat_expansion"),
+]
+
+
+def route_tables(question: str) -> set[str]:
+    """按问题关键词直接命中表，不依赖指标召回是否命中同义词。"""
+    q = question.lower()
+    return {t for kws, t, _ in TABLE_ROUTES if any(k in q for k in kws)}
+
+
 SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 PostgreSQL 只读查询。
 
 硬约束：
@@ -157,8 +183,14 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
      这一张表就是扫不同阈值后的召回率与精确率。
    - 问「获客成本 / 回收期 / 值不值」，用 ads.ads_channel_roi。
    - 问「邀请队友 / 席位 / 团队规模对留存的影响」，用 ads.ads_seat_expansion。
+   上面点名要用的表，结构一定已经给在下方 schema 里，不要退回去用 dwd 硬算：
+   成本、回收期、阈值这类数不在事件明细里，硬算出来的必然是错的。
    - 判断「多久不来了 / 第几天流失」，用 dwd 按用户首次活跃日推算，
      不要假设表里有现成的天数列。
+10. 表名必须写全限定的 schema.table 形式：dwd.dwd_event_detail。
+   不存在 dwd.event_detail，也不要用别名简写表名本身。
+11. 时间窗用 (select max(ts) from dwd.dwd_event_detail) - INTERVAL '30 days' 这样的加法，
+   不要写成 max(ts) > INTERVAL '30 days'（时间戳不能和间隔直接比较）。
 只输出 SQL，不要解释，不要 markdown 代码块。"""
 
 
@@ -183,13 +215,27 @@ def recall(question: str, metrics: list[dict], k: int = 5) -> list[dict]:
     return [m for _, m in scored[:k]]
 
 
-def relevant_tables(hits: list[dict]) -> set[str]:
-    """从召回的指标反推这次可能用到哪几张表，避免把整库塞进 prompt。"""
-    picked = {"dwd.dwd_event_detail"}
+def relevant_tables(hits: list[dict], question: str = "") -> set[str]:
+    """选出这次要展示的表结构。
+
+    三个来源取并集：
+      1. 事件明细表——几乎每题都要，永远保留；
+      2. 关键词路由表——问题里出现「烧钱 / 阈值 / 拉人」就必带对应 ADS 表；
+      3. 指标召回反推的表。
+    原来的 `sorted(picked)[:6]` 是 bug：按字母序排，dwd 排最后，
+    命中表一多就把事件明细挤掉，模型于是开始编表名。
+    """
+    ordered = ["dwd.dwd_event_detail", *sorted(route_tables(question))]
     for m in hits:
         for t in (m.get("tables") or []):
-            picked.add(t)
-    return set(sorted(picked)[:6])
+            ordered.append(t)
+    picked: list[str] = []
+    for t in ordered:
+        if t not in picked:
+            picked.append(t)
+    # 上限 6 张：小模型注意力有限，8 张全给会把列串到别的表上。
+    # 事件明细与路由表排在前面，被裁掉的只会是末位召回表。
+    return set(picked[:6])
 
 
 def build_prompt(question: str, hits: list[dict]) -> str:
@@ -199,7 +245,7 @@ def build_prompt(question: str, hits: list[dict]) -> str:
         ensure_ascii=False, indent=2,
     )
     return (
-        f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits))}\n\n"
+        f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits, question))}\n\n"
         f"指标定义：\n{metric_block}\n\n用户问题：{question}\nSQL:"
     )
 
@@ -329,7 +375,7 @@ def repair_llm(question: str, bad_sql: str, error: str) -> str:
     """
     hits = recall(question, load_metrics())
     prompt = (
-        f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits))}\n\n"
+        f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits, question))}\n\n"
         f"用户问题：{question}\n\n"
         f"你上一次生成的 SQL 执行失败了：\n{bad_sql}\n\n"
         f"数据库返回的错误：\n{error}\n\n"

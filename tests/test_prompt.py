@@ -129,5 +129,42 @@ class TestResultGate(unittest.TestCase):
         self.assertIsNone(result_suspicious(rows, ["channel", "rate"]))
 
 
+class TestTableRouting(unittest.TestCase):
+    """口语问题也必须能把 ADS 表带进 schema。
+
+    踩过的坑：prompt 里写了「问烧钱用 ads_channel_roi」，
+    但 schema 靠指标召回反推表，「烧钱」不在同义词里就召回不到，
+    表结构根本没给模型，模型只能退回 dwd 硬算并自己编列名。
+    """
+
+    def test_cost_question_gets_roi_table(self):
+        from ai.nl2sql import dynamic_schema, relevant_tables
+        for q in ("渠道里哪个最烧钱", "广告投放的钱多久能收回来"):
+            tables = relevant_tables([], q)
+            self.assertIn("ads.ads_channel_roi", tables, q)
+            self.assertIn("ads_channel_roi", dynamic_schema(tables), q)
+
+    def test_threshold_question_gets_curve_table(self):
+        from ai.nl2sql import relevant_tables
+        self.assertIn("ads.ads_health_threshold_curve", relevant_tables([], "健康分卡在多少最合适"))
+
+    def test_seat_question_gets_expansion_table(self):
+        from ai.nl2sql import relevant_tables
+        self.assertIn("ads.ads_seat_expansion", relevant_tables([], "同行拉人进来对他留存有帮助吗"))
+
+    def test_event_detail_never_dropped(self):
+        """命中表再多也不能把事件明细挤出去——这是 sorted()[:6] 的老 bug。"""
+        from ai.nl2sql import relevant_tables
+        fake = [{"tables": ["ads.ads_funnel"]}, {"tables": ["ads.ads_account_health"]},
+                {"tables": ["ads.ads_cohort_retention"]}, {"tables": ["ads.ads_seat_expansion"]},
+                {"tables": ["ads.ads_channel_roi"]}]
+        self.assertIn("dwd.dwd_event_detail", relevant_tables(fake, "邀请 阈值 烧钱"))
+
+    def test_prompt_has_full_table_name_rule(self):
+        from ai.nl2sql import SYSTEM_PROMPT
+        self.assertIn("dwd.dwd_event_detail", SYSTEM_PROMPT)
+        self.assertIn("不存在 dwd.event_detail", SYSTEM_PROMPT)
+
+
 if __name__ == "__main__":
     unittest.main()

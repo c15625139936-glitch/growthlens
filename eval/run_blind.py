@@ -38,7 +38,8 @@ def main() -> None:
         print(f"[{flag}] {it['id']} {it['q'][:26]:28} {why}")
         if not ok and args.verbose:
             print(f"       reason: {res.get('reason', '')[:160]}")
-            print(f"       sql   : {(res.get('sql') or '')[:160]}")
+            full = (res.get("sql") or "").strip()
+            print("       sql   : " + full.replace("\n", "\n                "))
 
     total = len(items)
     print("-" * 74)
