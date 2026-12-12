@@ -77,11 +77,14 @@ SCHEMA_HINT = """
 SCHEMA_HINT = SCHEMA_HINT + "\n" + EVENT_ENUM_NOTE
 
 @lru_cache(maxsize=1)
-def dynamic_schema() -> str:
+def _schema_map() -> dict[str, list[str]] | None:
     """从 information_schema 读真实列名。
 
     手写 schema 一定会过期（改了表忘了改 prompt），而模型编列名
     八成是因为 prompt 里的 schema 不全或不准。以库为准最省事。
+
+    tables 不为空时只输出这些表。小模型的注意力有限，8 张表全列出来
+    它会串行——把 health_band 用到阈值表上就是典型。给少而准，比给全更好。
     """
     from ai.guard import ALLOWED_TABLES
 
@@ -96,22 +99,39 @@ def dynamic_schema() -> str:
                 order by table_name, ordinal_position
             """).fetchall()
     except Exception:
-        return SCHEMA_HINT
+        return None
 
     grouped: dict[str, list[str]] = {}
     for t, col, typ in rows:
         if t in ALLOWED_TABLES:
             grouped.setdefault(t, []).append(f"{col} {typ}")
-    if not grouped:
-        return SCHEMA_HINT
+    return grouped or None
 
+
+def _render(grouped: dict[str, list[str]]) -> str:
     lines = ["可用表与真实字段（只允许查询这些表，列名必须逐字匹配）："]
     for t in sorted(grouped):
         lines.append(f"- {t}({', '.join(grouped[t])})")
-
     lines.append("")
     lines.append(EVENT_ENUM_NOTE)
     return "\n".join(lines)
+
+
+def dynamic_schema(tables: set[str] | None = None) -> str:
+    """按需输出表结构。
+
+    tables 不为空时只输出这些表。小模型注意力有限，8 张表全列出来
+    它会把列串到别的表上（把 health_band 用到阈值表就是典型），
+    给少而准比给全更好。
+    """
+    grouped = _schema_map()
+    if grouped is None:
+        return SCHEMA_HINT
+    if tables:
+        picked = {k: v for k, v in grouped.items() if k in tables}
+        if picked:
+            grouped = picked
+    return _render(grouped)
 
 
 SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 PostgreSQL 只读查询。
@@ -126,12 +146,12 @@ SYSTEM_PROMPT = """你是增长分析助手。根据用户问题生成一条 Pos
 6. 结果列名用英文小写下划线。
 7. 方言是 PostgreSQL，没有 DATEDIFF / IFNULL / DATEADD 这些 MySQL 函数；
    日期差用 (a::date - b::date)，空值兜底用 COALESCE。
-9. 计算比率必须显式转小数，否则会得到 0：
-   PostgreSQL 里 SUM(...) 返回 bigint，bigint / bigint 是整数除法，会截断成 0。
-   正确写法：100.0 * sum_a / nullif(sum_b, 0)，或 sum_a::numeric / nullif(sum_b, 0)。
-   凡输出列名带 rate / pct / ratio 的，一律做小数转换。
-8. 数据模型使用规则（违反会被判为答错）：
-   - 需要按渠道 / 套餐 / 国家 / 产品分析留存或转化，用 dwd.dwd_event_detail 现算；
+8. 计算比率必须显式转小数，否则会得到 0：
+   SUM(...) 返回 bigint，bigint / bigint 是整数除法，会截断成 0。
+   写成 100.0 * a / nullif(b, 0) 或 a::numeric / nullif(b, 0)。
+   输出列名带 rate / pct / ratio 的一律做小数转换。
+9. 数据模型使用规则（违反会被判为答错）：
+   - 按渠道 / 套餐 / 国家 / 产品看留存或转化，用 dwd.dwd_event_detail 现算；
      ads.ads_cohort_retention 只有注册月维度，没有 channel / plan 列。
    - 问「阈值 / 预警线 / 卡在多少分合适」，用 ads.ads_health_threshold_curve，
      这一张表就是扫不同阈值后的召回率与精确率。
@@ -163,6 +183,15 @@ def recall(question: str, metrics: list[dict], k: int = 5) -> list[dict]:
     return [m for _, m in scored[:k]]
 
 
+def relevant_tables(hits: list[dict]) -> set[str]:
+    """从召回的指标反推这次可能用到哪几张表，避免把整库塞进 prompt。"""
+    picked = {"dwd.dwd_event_detail"}
+    for m in hits:
+        for t in (m.get("tables") or []):
+            picked.add(t)
+    return set(sorted(picked)[:6])
+
+
 def build_prompt(question: str, hits: list[dict]) -> str:
     metric_block = json.dumps(
         [{k: m.get(k) for k in ("name", "label", "formula", "tables", "dimensions", "note")}
@@ -170,7 +199,7 @@ def build_prompt(question: str, hits: list[dict]) -> str:
         ensure_ascii=False, indent=2,
     )
     return (
-        f"{SYSTEM_PROMPT}\n\n{dynamic_schema()}\n\n"
+        f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits))}\n\n"
         f"指标定义：\n{metric_block}\n\n用户问题：{question}\nSQL:"
     )
 
@@ -299,7 +328,7 @@ def repair_llm(question: str, bad_sql: str, error: str) -> str:
     给它看 Postgres 的原话更有效——这是 Text-to-SQL 的标准做法。
     """
     prompt = (
-        f"{SYSTEM_PROMPT}\n\n{dynamic_schema()}\n\n"
+        f"{SYSTEM_PROMPT}\n\n{dynamic_schema(relevant_tables(hits))}\n\n"
         f"用户问题：{question}\n\n"
         f"你上一次生成的 SQL 执行失败了：\n{bad_sql}\n\n"
         f"数据库返回的错误：\n{error}\n\n"

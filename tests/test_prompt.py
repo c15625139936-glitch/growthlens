@@ -9,7 +9,8 @@
 import unittest
 from unittest.mock import patch
 
-from ai.nl2sql import EVENT_ENUM_NOTE, SCHEMA_HINT, SYSTEM_PROMPT, dynamic_schema
+from ai.nl2sql import (EVENT_ENUM_NOTE, SCHEMA_HINT, SYSTEM_PROMPT,
+                       _schema_map, dynamic_schema)
 
 
 class FakeCursor:
@@ -52,10 +53,10 @@ class TestPromptIntegrity(unittest.TestCase):
 
     def test_db_schema_contains_enum(self):
         """连上数据库时走动态 schema，同样要带枚举。"""
-        dynamic_schema.cache_clear()
+        _schema_map.cache_clear()
         with patch("ai.nl2sql.psycopg.connect", return_value=FakeConn()):
             schema = dynamic_schema()
-        dynamic_schema.cache_clear()
+        _schema_map.cache_clear()
         self.assertIn("event_name text", schema)
         self.assertIn("没有 'paid'", schema)
 
@@ -63,6 +64,35 @@ class TestPromptIntegrity(unittest.TestCase):
         """方言与时间基准是两条反复踩过的坑，必须留在 prompt 里。"""
         self.assertIn("DATEDIFF", SYSTEM_PROMPT)
         self.assertIn("max(ts)", SYSTEM_PROMPT)
+
+
+class TestSchemaPruning(unittest.TestCase):
+    """只给相关的表：8 张表全喂给小模型，它会把列串到别的表上。"""
+
+    def test_relevant_tables_includes_metric_table(self):
+        from ai.nl2sql import relevant_tables
+        picked = relevant_tables([{"tables": ["ads.ads_channel_roi"]}])
+        self.assertIn("ads.ads_channel_roi", picked)
+        self.assertIn("dwd.dwd_event_detail", picked)
+
+    def test_relevant_tables_always_has_event_detail(self):
+        from ai.nl2sql import relevant_tables
+        self.assertIn("dwd.dwd_event_detail", relevant_tables([]))
+
+    def test_pruning_limits_output(self):
+        """裁剪后 schema 里不应出现没被点名的表。"""
+        from ai.nl2sql import _schema_map
+        _schema_map.cache_clear()
+        with patch("ai.nl2sql.psycopg.connect", return_value=FakeConn()):
+            schema = dynamic_schema({"dwd.dwd_event_detail"})
+        _schema_map.cache_clear()
+        self.assertIn("dwd.dwd_event_detail", schema)
+        self.assertNotIn("ads.ads_funnel", schema)
+
+    def test_relevant_tables_capped(self):
+        from ai.nl2sql import relevant_tables
+        hits = [{"tables": [f"ads.t{i}" for i in range(10)]}]
+        self.assertLessEqual(len(relevant_tables(hits)), 6)
 
 
 class TestResultGate(unittest.TestCase):
