@@ -51,6 +51,12 @@ def clean_sql(text: str) -> str:
         t = t[m.start():]
     return t.rstrip().rstrip(";").strip()
 
+EVENT_ENUM_NOTE = """dwd.dwd_event_detail.event_name 只能取以下 12 个值之一，不得自造：
+  signup, trial_start, activation, feature_use, quota_hit, checkout_start,
+  purchase, refund, cancel, page_view, invite_sent, feedback_submit
+注意：没有 'paid' / 'register' / 'pay' 这类写法；
+付费是 purchase，注册是 signup，试用是 trial_start，激活是 activation。"""
+
 SCHEMA_HINT = """
 可用表与字段（只允许查询这些表）：
 - dwd.dwd_event_detail(event_id, event_name, ts, user_id, account_id, product_id,
@@ -67,6 +73,8 @@ SCHEMA_HINT = """
 - ads.ads_channel_roi(channel, ..., cac, ltv, roi_pct, payback_months)
 - ads.ads_seat_expansion(invite_bucket, accounts, churn_rate, avg_health)
 """
+
+SCHEMA_HINT = SCHEMA_HINT + "\n" + EVENT_ENUM_NOTE
 
 @lru_cache(maxsize=1)
 def dynamic_schema() -> str:
@@ -100,6 +108,9 @@ def dynamic_schema() -> str:
     lines = ["可用表与真实字段（只允许查询这些表，列名必须逐字匹配）："]
     for t in sorted(grouped):
         lines.append(f"- {t}({', '.join(grouped[t])})")
+
+    lines.append("")
+    lines.append(EVENT_ENUM_NOTE)
     return "\n".join(lines)
 
 
@@ -348,7 +359,13 @@ def ask(question: str, engine: str | None = None, execute: bool = True) -> dict:
                     pass
             out.update({"metric": metric, "engine": used, "repairs": repairs})
             if bad:
-                out["warning"] = bad
+                # 重写完还是废的：宁可拒答，也不要端上一张全 NULL 的表。
+                # 全 NULL 在运营眼里长得像「这个渠道没数据」，会被当成结论用。
+                return {"ok": False,
+                        "reason": f"{bad}。已自动重写 {repairs} 次仍不可信，"
+                                  f"建议换更强的模型或换一种问法",
+                        "sql": sql, "metric": metric, "engine": used,
+                        "repairs": repairs, "warning": bad}
             return out
         except Exception as exc:
             if used != "llm" or repairs >= MAX_REPAIR:

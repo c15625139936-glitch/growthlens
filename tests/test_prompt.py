@@ -1,0 +1,87 @@
+"""Prompt 完整性测试。
+
+存在理由：曾经用字符串替换往 prompt 里加「合法事件名」，
+替换没匹配上、静默失败，模型于是继续自造 'paid'，
+查出整列 NULL 却返回成功。这类 bug 不会报错，只会让答案悄悄变错。
+
+所以 prompt 的关键内容必须由测试守住，不能靠人记得。
+"""
+import unittest
+from unittest.mock import patch
+
+from ai.nl2sql import EVENT_ENUM_NOTE, SCHEMA_HINT, SYSTEM_PROMPT, dynamic_schema
+
+
+class FakeCursor:
+    def fetchall(self):
+        return [
+            ("dwd.dwd_event_detail", "event_name", "text"),
+            ("dwd.dwd_event_detail", "amount", "numeric"),
+            ("ads.ads_funnel", "trial_to_paid", "numeric"),
+        ]
+
+
+class FakeConn:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, *a, **kw):
+        return FakeCursor()
+
+
+class TestPromptIntegrity(unittest.TestCase):
+    def test_event_enum_constant(self):
+        """12 个合法事件名一个都不能少。"""
+        for ev in ("signup", "trial_start", "activation", "feature_use",
+                   "quota_hit", "checkout_start", "purchase", "refund",
+                   "cancel", "page_view", "invite_sent", "feedback_submit"):
+            self.assertIn(ev, EVENT_ENUM_NOTE, ev)
+
+    def test_enum_warns_against_invented_names(self):
+        """必须显式说明没有 paid / register，模型才不会猜。"""
+        self.assertIn("没有 'paid'", EVENT_ENUM_NOTE)
+        self.assertIn("purchase", EVENT_ENUM_NOTE)
+
+    def test_fallback_schema_contains_enum(self):
+        """没有数据库时走 fallback，这条路径同样要带枚举。"""
+        self.assertIn("purchase", SCHEMA_HINT)
+        self.assertIn("没有 'paid'", SCHEMA_HINT)
+
+    def test_db_schema_contains_enum(self):
+        """连上数据库时走动态 schema，同样要带枚举。"""
+        dynamic_schema.cache_clear()
+        with patch("ai.nl2sql.psycopg.connect", return_value=FakeConn()):
+            schema = dynamic_schema()
+        dynamic_schema.cache_clear()
+        self.assertIn("event_name text", schema)
+        self.assertIn("没有 'paid'", schema)
+
+    def test_prompt_has_dialect_and_time_base(self):
+        """方言与时间基准是两条反复踩过的坑，必须留在 prompt 里。"""
+        self.assertIn("DATEDIFF", SYSTEM_PROMPT)
+        self.assertIn("max(ts)", SYSTEM_PROMPT)
+
+
+class TestResultGate(unittest.TestCase):
+    """结果闸：能执行但答案是废的，必须报出来。"""
+
+    def test_all_null_column_detected(self):
+        from ai.nl2sql import result_suspicious
+        rows = [["ads", None], ["organic", None]]
+        self.assertIsNotNone(result_suspicious(rows, ["channel", "rate"]))
+
+    def test_empty_rows_detected(self):
+        from ai.nl2sql import result_suspicious
+        self.assertIsNotNone(result_suspicious([], ["channel", "rate"]))
+
+    def test_normal_result_passes(self):
+        from ai.nl2sql import result_suspicious
+        rows = [["ads", 0.9], ["organic", 2.3]]
+        self.assertIsNone(result_suspicious(rows, ["channel", "rate"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
