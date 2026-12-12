@@ -231,11 +231,15 @@ with tab4:
     st.caption("这些问句都过了编译体检，点了必定有结果。自己输入的说法越口语，越依赖模型。")
     for g in SUGGESTIONS:
         st.caption(f"{g['group']} · {g['role']}")
-        cols = st.columns(len(g["items"]))
-        for i, it in enumerate(g["items"]):
-            if cols[i].button(it["q"], key=f"sug-{g['group']}-{i}", width="stretch"):
-                st.session_state["qa_input"] = it["q"]
-                st.rerun()
+        # 一行两个：四个并排时「各渠道试用转付费率，从高到低」会被截成
+        # 「各渠道试用转付费率…」，用户看不出这条到底问什么。
+        for row in range(0, len(g["items"]), 2):
+            cols = st.columns(2)
+            for j, it in enumerate(g["items"][row:row + 2]):
+                if cols[j].button(it["q"], key=f"sug-{g['group']}-{row + j}",
+                                  width="stretch"):
+                    st.session_state["qa_input"] = it["q"]
+                    st.rerun()
 
     question = st.text_input(
         "或者自己输入",

@@ -4,7 +4,7 @@ USERS ?= 5000
 # 这样 make 不会因为忘了 activate 而跑到系统 Python 上。
 PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,$(if $(wildcard .venv-local/bin/python),.venv-local/bin/python,python3))
 
-.PHONY: help up down psql install db-init seed dwd dws ads check baseline eval stream stream-demo lineage audit stream-up stream-sql
+.PHONY: ads all ask ask-llm audit audit-suggestions baseline check dashboard db-init down dwd dws eval eval-blind eval-holdout eval-llm help install lineage psql seed stream stream-demo stream-sql stream-up up verify
 
 help:
 	@echo "make up        起 Postgres / MinIO / Metabase"
