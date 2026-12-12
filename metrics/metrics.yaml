@@ -1,0 +1,114 @@
+# 指标语义层：机器可读的指标定义。
+# 作用：让 NL2SQL 不用猜「付费转化」指的是哪个口径；也让全公司只有一处定义。
+# 字段说明：name 唯一标识 / synonyms 供召回 / formula 口径 / tables 依赖 / dimensions 可下钻维度
+
+- name: signup_users
+  label: 注册用户数
+  synonyms: [注册数, 新增用户, 新增注册]
+  formula: count(distinct user_id) where event_name = 'signup'
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, country, product_id, signup_month]
+  grain: user
+  owner: growth
+
+- name: trial_users
+  label: 试用用户数
+  synonyms: [试用人, 开始试用, trial 人数]
+  formula: count(distinct user_id) where event_name = 'trial_start'
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, product_id, trial_month]
+  grain: user
+  owner: growth
+
+- name: activated_users
+  label: 激活用户数
+  synonyms: [激活数, 激活用户, 完成激活]
+  formula: count(distinct user_id) where event_name = 'activation'
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, product_id]
+  grain: user
+  owner: growth
+  note: 激活口径为注册 3 日内 3 次核心功能使用且覆盖 2 个功能
+
+- name: paid_users
+  label: 付费用户数
+  synonyms: [付费人数, 成交用户, 购买用户]
+  formula: count(distinct user_id) where event_name = 'purchase'
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, plan, product_id, pay_month]
+  grain: user
+  owner: growth
+
+- name: trial_to_paid_rate
+  label: 试用转付费率
+  synonyms: [试用转化率, 付费转化率, trial conversion]
+  formula: paid_users / trial_users
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, plan, product_id, country]
+  grain: user
+  owner: growth
+  note: 分母为 trial_start 去重用户，窗口为自然月
+
+- name: activation_rate
+  label: 激活率
+  synonyms: [激活转化, 7 日激活率]
+  formula: activated_users / trial_users
+  tables: [dwd.dwd_event_detail]
+  dimensions: [channel, product_id]
+  grain: user
+  owner: growth
+
+- name: mrr
+  label: 月度经常性收入
+  synonyms: [MRR, 月收入, 订阅收入]
+  formula: sum(amount) where event_name = 'purchase' and cycle = 'monthly'
+  tables: [dwd.dwd_event_detail]
+  dimensions: [plan, channel, pay_month]
+  grain: account
+  owner: revenue
+
+- name: arpu
+  label: 客均收入
+  synonyms: [ARPU, 单客收入, 人均付费]
+  formula: mrr / paid_users
+  tables: [dwd.dwd_event_detail]
+  dimensions: [plan, channel]
+  grain: account
+  owner: revenue
+
+- name: refund_rate
+  label: 退款率
+  synonyms: [退单率, 退款比例]
+  formula: sum(amount where refund) / sum(amount where purchase)
+  tables: [dwd.dwd_event_detail]
+  dimensions: [plan, channel, refund_month]
+  grain: order
+  owner: revenue
+
+- name: churn_rate
+  label: 月流失率
+  synonyms: [流失率, 取消率, churn]
+  formula: cancel_accounts / active_accounts_mom
+  tables: [dwd.dwd_event_detail]
+  dimensions: [plan, channel]
+  grain: account
+  owner: growth
+
+- name: health_score
+  label: 客户健康分
+  synonyms: [健康度, 健康分, 风险分]
+  formula: s_active + s_feature + s_quota + s_pressure + s_alive
+  tables: [ads.ads_account_health]
+  dimensions: [plan, channel, health_band]
+  grain: account
+  owner: growth
+  note: 五项加权，满分 100，低于 40 为 risk
+
+- name: mau
+  label: 月活跃用户数
+  synonyms: [MAU, 月活, 活跃用户]
+  formula: count(distinct user_id) where event_name = 'feature_use' group by month
+  tables: [dws.dws_user_day]
+  dimensions: [product_id, channel, month]
+  grain: user
+  owner: growth

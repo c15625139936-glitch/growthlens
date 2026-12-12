@@ -38,7 +38,10 @@ growthlens/
 
 ```bash
 cp .env.example .env
-make up            # 起 Postgres(5432) / MinIO(9000) / Metabase(3000)
+# Postgres 用本机已有的实例即可（macOS 常见），先建角色和库：
+#   psql -d postgres -c "CREATE ROLE postgres LOGIN SUPERUSER PASSWORD 'gl';"
+#   psql -d postgres -c "CREATE DATABASE growthlens OWNER postgres;"
+make up            # 起 MinIO(9000) / Metabase(3000)
 make install       # 装 Python 依赖
 make db-init       # 建库表：ODS
 make seed          # 造数，默认 5000 用户 / 约 20 万事件
