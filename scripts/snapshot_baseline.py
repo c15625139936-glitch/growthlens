@@ -82,7 +82,8 @@ def main() -> None:
 
         o_cols, o_rows = fetch("""
             SELECT count(*) AS events,
-                   count(DISTINCT user_id) AS users,
+                   count(DISTINCT regexp_replace(user_id, '_m[0-9]+$', '')) AS accounts,
+                   count(DISTINCT user_id) AS user_ids,
                    min(ts)::date AS first_day,
                    max(ts)::date AS last_day
             FROM dwd.dwd_event_detail
@@ -96,6 +97,10 @@ def main() -> None:
             "## 数据概览",
             "",
             md_table(o_cols, o_rows),
+            "",
+            "> accounts 是账号数，user_ids 比它多出来的是 ToB 席位：付费账号邀请的成员"
+            "各有独立 user_id（`u_0000123_m1`）。按账号算 30 万、按登录身份算 31 万，"
+            "两个数字都对，对外报注册用户时用 accounts，算活跃率时用 user_ids，别混用。",
             "",
             "> 换口径或改造数逻辑后重跑本脚本，用 diff 对比数字变化，判断是修 bug 还是口径漂移。",
             "",
