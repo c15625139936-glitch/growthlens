@@ -4,7 +4,7 @@ USERS ?= 5000
 # 这样 make 不会因为忘了 activate 而跑到系统 Python 上。
 PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,$(if $(wildcard .venv-local/bin/python),.venv-local/bin/python,python3))
 
-.PHONY: ads all ask ask-llm audit audit-suggestions baseline check dashboard db-init down dwd dws eval eval-blind eval-holdout eval-llm help install lineage pricing psql seed stream stream-demo stream-sql stream-up up verify
+.PHONY: ads all ask ask-llm audit audit-suggestions baseline check dashboard test db-init down dwd dws eval eval-blind eval-holdout eval-llm help install lineage pricing psql seed stream stream-demo stream-sql stream-up up verify
 
 help:
 	@echo "make up        起 Postgres / MinIO / Metabase"
@@ -58,6 +58,10 @@ all: db-init seed dwd dws ads
 
 check:
 	$(PY) -m quality.run_checks
+	$(PY) -m unittest discover -s tests -v
+
+# 只跑单测（不需要数据库），改代码时用这个
+test:
 	$(PY) -m unittest discover -s tests -v
 
 baseline:
