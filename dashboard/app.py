@@ -105,6 +105,13 @@ silent_paid = int(q("""
     where is_paid and coalesce(is_silent, false)
 """).iloc[0, 0])
 
+# 按套餐分组的沉默客户数，用于在表格下方按当前筛选展示
+silent_by_plan = q("""
+    select plan, count(*) cnt from ads.ads_account_health
+    where is_paid and coalesce(is_silent, false)
+    group by plan
+""")
+
 base_date = str(q("select max(ts) d from dwd.dwd_event_detail").iloc[0, 0])[:10]
 
 # ---------- 页头 ----------
@@ -270,6 +277,16 @@ with tab3:
             "动作建议：从头往下打就是优先级。scale 且最近还在用的先打，"
             "客单最高、损失最疼；近 7 天活跃为 0 的走邮件而非电话，别浪费人力。"
         )
+
+    if picked == "全部":
+        silent_now = silent_paid
+    else:
+        _row = silent_by_plan.loc[silent_by_plan["plan"] == picked]
+        silent_now = int(_row["cnt"].iloc[0]) if not _row.empty else 0
+    st.caption(
+        f"当前筛选（{picked}）下有 {silent_now:,} 个沉默客户"
+        f"（付费但超过 30 天无任何行为），不占上方可挽回名额。"
+    )
 
 # ---------- 智能问答 ----------
 with tab4:
